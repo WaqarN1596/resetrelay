@@ -37,6 +37,65 @@ public struct CodexCLIClient: PersonalCodexFetching, Sendable {
         self.timeoutSeconds = timeoutSeconds
     }
 
+    /// Builds a clean subprocess environment containing Homebrew, npm, standalone, and
+    /// Node.js version-manager directories so `#!/usr/bin/env node` wrappers work when
+    /// ResetRelay is launched from Finder/Spotlight/launchd with a minimal PATH.
+    public static func buildSubprocessEnvironment(
+        executableURL: URL? = nil,
+        baseEnvironment: [String: String] = ProcessInfo.processInfo.environment,
+        homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser
+    ) -> [String: String] {
+        var env = baseEnvironment
+        var searchDirs: [String] = []
+
+        if let executableURL {
+            searchDirs.append(executableURL.deletingLastPathComponent().path)
+            let resolved = executableURL.resolvingSymlinksInPath()
+            let resolvedDir = resolved.deletingLastPathComponent().path
+            if !searchDirs.contains(resolvedDir) {
+                searchDirs.append(resolvedDir)
+            }
+        }
+
+        let standardDirs = [
+            "/opt/homebrew/bin",
+            "/opt/homebrew/sbin",
+            "/usr/local/bin",
+            "/usr/local/sbin",
+            homeDirectory.appendingPathComponent(".local/bin").path,
+            homeDirectory.appendingPathComponent(".npm-global/bin").path,
+            homeDirectory.appendingPathComponent(".volta/bin").path,
+            homeDirectory.appendingPathComponent(".asdf/shims").path,
+            homeDirectory.appendingPathComponent(".nodenv/shims").path,
+            homeDirectory.appendingPathComponent(".fnm/aliases/default/bin").path
+        ]
+        searchDirs.append(contentsOf: standardDirs)
+        searchDirs.append(contentsOf: nvmNodeBinDirectories(homeDirectory: homeDirectory))
+
+        let existingPath = (baseEnvironment["PATH"] ?? "")
+            .split(separator: ":")
+            .map(String.init)
+        searchDirs.append(contentsOf: existingPath)
+        searchDirs.append(contentsOf: ["/usr/bin", "/bin", "/usr/sbin", "/sbin"])
+
+        var seen = Set<String>()
+        let uniqueDirs = searchDirs.filter { dir in
+            !dir.isEmpty && seen.insert(dir).inserted
+        }
+        env["PATH"] = uniqueDirs.joined(separator: ":")
+        return env
+    }
+
+    private static func nvmNodeBinDirectories(homeDirectory: URL) -> [String] {
+        let versionsDir = homeDirectory.appendingPathComponent(".nvm/versions/node")
+        guard let entries = try? FileManager.default.contentsOfDirectory(atPath: versionsDir.path) else {
+            return []
+        }
+        return entries
+            .sorted(by: { $0.compare($1, options: .numeric) == .orderedDescending })
+            .map { versionsDir.appendingPathComponent($0).appendingPathComponent("bin").path }
+    }
+
     public static func discoverExecutable(
         customPath: String? = nil,
         environment: [String: String] = ProcessInfo.processInfo.environment,
@@ -57,12 +116,18 @@ public struct CodexCLIClient: PersonalCodexFetching, Sendable {
             .filter { $0.hasPrefix("/") }
             .map { String($0) + "/codex" }
 
+        let nvmCandidates = nvmNodeBinDirectories(homeDirectory: homeDirectory).map { "\($0)/codex" }
+
         let standardCandidates = pathCandidates + [
             "/opt/homebrew/bin/codex",
             "/usr/local/bin/codex",
             homeDirectory.appendingPathComponent(".local/bin/codex").path,
             homeDirectory.appendingPathComponent(".npm-global/bin/codex").path,
             homeDirectory.appendingPathComponent(".volta/bin/codex").path,
+            homeDirectory.appendingPathComponent(".asdf/shims/codex").path,
+            homeDirectory.appendingPathComponent(".nodenv/shims/codex").path,
+            homeDirectory.appendingPathComponent(".fnm/aliases/default/bin/codex").path
+        ] + nvmCandidates + [
             "/Applications/Codex.app/Contents/Resources/codex",
             homeDirectory.appendingPathComponent("Applications/Codex.app/Contents/Resources/codex").path
         ]
@@ -76,6 +141,7 @@ public struct CodexCLIClient: PersonalCodexFetching, Sendable {
         let proc = Process()
         proc.executableURL = executableURL
         proc.arguments = ["--version"]
+        proc.environment = buildSubprocessEnvironment(executableURL: executableURL)
         let out = Pipe()
         proc.standardOutput = out
         proc.standardError = Pipe()
@@ -167,6 +233,7 @@ public struct CodexCLIClient: PersonalCodexFetching, Sendable {
         let proc = Process()
         proc.executableURL = executableURL
         proc.arguments = ["app-server"]
+        proc.environment = buildSubprocessEnvironment(executableURL: executableURL)
 
         let stdinPipe = Pipe()
         let stdoutPipe = Pipe()
@@ -215,6 +282,14 @@ public struct CodexCLIClient: PersonalCodexFetching, Sendable {
                 let remaining = max(0.05, deadline.timeIntervalSinceNow)
                 guard let line = reader.readLine(timeout: remaining) else {
                     if !proc.isRunning {
+                        let stderrData = stderrPipe.fileHandleForReading.availableData
+                        let stderrSnippet = TextSanitizer.clean(String(data: stderrData, encoding: .utf8), maxLength: 240)
+                        if stderrSnippet.lowercased().contains("node: no such file") {
+                            throw CodexCLIError.rpcError("Node.js was not found in PATH for the Codex CLI wrapper. Ensure Node.js is installed or set a custom executable path.")
+                        }
+                        if !stderrSnippet.isEmpty {
+                            throw CodexCLIError.rpcError("codex app-server exited (code \(proc.terminationStatus)): \(stderrSnippet)")
+                        }
                         throw CodexCLIError.rpcError("codex app-server exited unexpectedly (code \(proc.terminationStatus)).")
                     }
                     throw CodexCLIError.timeout(method)

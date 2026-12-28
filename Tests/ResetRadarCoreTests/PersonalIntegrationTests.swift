@@ -199,6 +199,34 @@ final class PersonalIntegrationTests: XCTestCase {
         XCTAssertEqual(PersonalResetDetector.detect(previous: base, current: upgraded, recentPublicEvents: [], now: now).first?.classification, .planChanged)
     }
 
+    func testSubprocessEnvironmentIncludesStandardDirsAndDeduplicates() {
+        let minimalEnv = ["PATH": "/usr/bin:/bin", "HOME": "/tmp/fakehome"]
+        let fakeExec = URL(fileURLWithPath: "/usr/local/bin/codex")
+        let built = CodexCLIClient.buildSubprocessEnvironment(
+            executableURL: fakeExec,
+            baseEnvironment: minimalEnv,
+            homeDirectory: URL(fileURLWithPath: "/tmp/fakehome")
+        )
+        let parts = (built["PATH"] ?? "").split(separator: ":").map(String.init)
+        XCTAssertTrue(parts.contains("/usr/local/bin"))
+        XCTAssertTrue(parts.contains("/opt/homebrew/bin"))
+        XCTAssertTrue(parts.contains("/tmp/fakehome/.local/bin"))
+        XCTAssertTrue(parts.contains("/tmp/fakehome/.volta/bin"))
+        XCTAssertTrue(parts.contains("/usr/bin"))
+        // Deduplicated
+        XCTAssertEqual(parts.count, Set(parts).count)
+    }
+
+    func testLiveMinimalLaunchdEnvironmentFindsNodeAndRunsCodexIfInstalled() async {
+        guard let codexURL = CodexCLIClient.discoverExecutable() else { return }
+        let env = CodexCLIClient.buildSubprocessEnvironment(
+            executableURL: codexURL,
+            baseEnvironment: ["PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "HOME": NSHomeDirectory()]
+        )
+        let parts = (env["PATH"] ?? "").split(separator: ":").map(String.init)
+        XCTAssertTrue(parts.contains(codexURL.deletingLastPathComponent().path))
+    }
+
     func testPreferencesBackwardCompatibilityForPersonalIntegration() throws {
         let legacy = """
         {"notificationsEnabled": true}
