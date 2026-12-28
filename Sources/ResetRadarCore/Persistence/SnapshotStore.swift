@@ -2,6 +2,8 @@ import Foundation
 
 public struct PersistedRadarState: Codable, Sendable {
     public var snapshot: ResetSnapshot?
+    public var personalSnapshot: PersonalAccountSnapshot?
+    public var personalResetEvents: [PersonalResetEvent]
     public var notifiedKeys: Set<String>
     public var acknowledgedEventIDs: Set<String>
     public var lastSeenResetID: String?
@@ -9,12 +11,16 @@ public struct PersistedRadarState: Codable, Sendable {
 
     public init(
         snapshot: ResetSnapshot? = nil,
+        personalSnapshot: PersonalAccountSnapshot? = nil,
+        personalResetEvents: [PersonalResetEvent] = [],
         notifiedKeys: Set<String> = [],
         acknowledgedEventIDs: Set<String> = [],
         lastSeenResetID: String? = nil,
         hasCompletedInitialSync: Bool = false
     ) {
         self.snapshot = snapshot
+        self.personalSnapshot = personalSnapshot
+        self.personalResetEvents = personalResetEvents
         self.notifiedKeys = notifiedKeys
         self.acknowledgedEventIDs = acknowledgedEventIDs
         self.lastSeenResetID = lastSeenResetID
@@ -24,6 +30,8 @@ public struct PersistedRadarState: Codable, Sendable {
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         snapshot = try c.decodeIfPresent(ResetSnapshot.self, forKey: .snapshot)
+        personalSnapshot = try c.decodeIfPresent(PersonalAccountSnapshot.self, forKey: .personalSnapshot)
+        personalResetEvents = try c.decodeIfPresent([PersonalResetEvent].self, forKey: .personalResetEvents) ?? []
         notifiedKeys = try c.decodeIfPresent(Set<String>.self, forKey: .notifiedKeys) ?? []
         acknowledgedEventIDs = try c.decodeIfPresent(Set<String>.self, forKey: .acknowledgedEventIDs) ?? []
         lastSeenResetID = try c.decodeIfPresent(String.self, forKey: .lastSeenResetID)

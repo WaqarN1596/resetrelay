@@ -7,6 +7,9 @@ import ResetRadarCore
 @MainActor
 final class RadarController: ObservableObject {
     @Published private(set) var snapshot: ResetSnapshot
+    @Published private(set) var personalSnapshot: PersonalAccountSnapshot
+    @Published private(set) var personalResetEvents: [PersonalResetEvent]
+    @Published private(set) var isRefreshingPersonal: Bool = false
     @Published private(set) var isRefreshing: Bool = false
     @Published var preferences: UserPreferences {
         didSet {
@@ -16,6 +19,15 @@ final class RadarController: ObservableObject {
             }
             if oldValue.menuBarDisplayMode != preferences.menuBarDisplayMode {
                 onStateUpdated?(snapshot)
+            }
+            if oldValue.personalIntegrationEnabled != preferences.personalIntegrationEnabled {
+                if preferences.personalIntegrationEnabled {
+                    refreshPersonalAccount(force: true)
+                } else {
+                    personalTask?.cancel()
+                    personalTask = nil
+                    personalSnapshot = PersonalAccountSnapshot(connectionState: .disabled)
+                }
             }
             if !isSimulating && oldValue.idlePollIntervalSeconds != preferences.idlePollIntervalSeconds {
                 rescheduleTimer()
@@ -33,6 +45,7 @@ final class RadarController: ObservableObject {
     var onStateUpdated: ((ResetSnapshot) -> Void)?
 
     private let httpClient: HTTPFetching
+    private let personalClient: PersonalCodexFetching
     private let providers: [ResetDataProvider]
     private let engine = ResetIntelligenceEngine()
     private let store = SnapshotStore()
@@ -43,8 +56,10 @@ final class RadarController: ObservableObject {
     private var lastProviderFetchAttempt: [ProviderID: Date] = [:]
     private var lastProviderResults: [ProviderID: ProviderFetchResult] = [:]
     private var lastFullHistoryFetchAt: Date?
+    private var lastPersonalFetchAt: Date?
     private var pollTimer: Timer?
     private var activeTask: Task<Void, Never>?
+    private var personalTask: Task<Void, Never>?
 
     private static let prefsKey = "ResetRadar.UserPreferences.v1"
     private static let maxStoredKeys = 500
@@ -56,9 +71,14 @@ final class RadarController: ObservableObject {
         let loadedState = store.load()
         self.persisted = loadedState
         self.snapshot = loadedState.snapshot ?? ResetSnapshot(state: .idle)
+        self.personalSnapshot = loadedPrefs.personalIntegrationEnabled
+            ? (loadedState.personalSnapshot ?? PersonalAccountSnapshot(connectionState: .connecting))
+            : PersonalAccountSnapshot(connectionState: .disabled)
+        self.personalResetEvents = loadedState.personalResetEvents
         self.ntfyBearerToken = KeychainStore.loadToken()
 
         self.httpClient = URLSessionHTTPClient()
+        self.personalClient = CodexCLIClient()
         self.providers = [
             CodexResetProvider(),
             TiboSayProvider(),
@@ -82,6 +102,9 @@ final class RadarController: ObservableObject {
         notifications.requestAuthorizationIfNeeded()
         onStateUpdated?(snapshot)
         scheduleRefresh(includeHistory: true)
+        if preferences.personalIntegrationEnabled {
+            refreshPersonalAccount(force: false)
+        }
         rescheduleTimer()
     }
 
@@ -89,17 +112,103 @@ final class RadarController: ObservableObject {
         pollTimer?.invalidate()
         pollTimer = nil
         activeTask?.cancel()
+        personalTask?.cancel()
     }
 
     func handleSystemWake() {
         guard !isSimulating else { return }
         scheduleRefresh(includeHistory: false)
+        if preferences.personalIntegrationEnabled {
+            refreshPersonalAccount(force: false)
+        }
         rescheduleTimer()
     }
 
     func manualRefresh() {
         isSimulating = false
         scheduleRefresh(includeHistory: false)
+        if preferences.personalIntegrationEnabled {
+            refreshPersonalAccount(force: true)
+        }
+    }
+
+    func refreshPersonalAccount(force: Bool = false) {
+        guard preferences.personalIntegrationEnabled else { return }
+        guard personalTask == nil else { return }
+        let now = Date()
+        let activeInterval: TimeInterval = (snapshot.state == .announced || snapshot.state == .rollingOut || snapshot.state == .confirmed) ? 120 : preferences.personalPollIntervalSeconds
+        if !force, let last = lastPersonalFetchAt, now.timeIntervalSince(last) < max(60, activeInterval) {
+            return
+        }
+
+        isRefreshingPersonal = true
+        lastPersonalFetchAt = now
+        let customPath = preferences.codexExecutablePath.isEmpty ? nil : preferences.codexExecutablePath
+        let client = self.personalClient
+        let prevSnap = self.persisted.personalSnapshot
+        let publicEvents = self.snapshot.events
+
+        personalTask = Task { [weak self] in
+            let nextSnap = await Task.detached(priority: .utility) {
+                await client.fetchPersonalSnapshot(customExecutablePath: customPath, now: now)
+            }.value
+
+            await MainActor.run {
+                guard let self, !Task.isCancelled else { return }
+                defer {
+                    self.isRefreshingPersonal = false
+                    self.personalTask = nil
+                }
+                guard self.preferences.personalIntegrationEnabled else { return }
+
+                let detected = PersonalResetDetector.detect(
+                    previous: prevSnap,
+                    current: nextSnap,
+                    recentPublicEvents: publicEvents,
+                    now: now
+                )
+
+                var changed = !self.personalSnapshot.isSemanticallyEqual(to: nextSnap)
+                self.personalSnapshot = nextSnap
+
+                if !detected.isEmpty {
+                    for ev in detected {
+                        self.personalResetEvents.insert(ev, at: 0)
+                        if self.preferences.personalResetNotificationsEnabled && ev.classification.shouldNotifyUser {
+                            let key = "personal:\(ev.id)"
+                            if !self.persisted.notifiedKeys.contains(key) {
+                                self.persisted.notifiedKeys.insert(key)
+                                self.notifications.sendPersonalResetNotification(event: ev)
+                            }
+                        }
+                    }
+                    if self.personalResetEvents.count > 50 {
+                        self.personalResetEvents = Array(self.personalResetEvents.prefix(50))
+                    }
+                    changed = true
+                }
+
+                if changed {
+                    self.persisted.personalSnapshot = nextSnap
+                    self.persisted.personalResetEvents = self.personalResetEvents
+                    self.trimPersistedKeys()
+                    self.store.save(self.persisted)
+                }
+            }
+        }
+    }
+
+    func clearPersonalAccountData() {
+        personalTask?.cancel()
+        personalTask = nil
+        personalResetEvents = []
+        persisted.personalSnapshot = nil
+        persisted.personalResetEvents = []
+        lastPersonalFetchAt = nil
+        personalSnapshot = preferences.personalIntegrationEnabled
+            ? PersonalAccountSnapshot(connectionState: .connecting)
+            : PersonalAccountSnapshot(connectionState: .disabled)
+        store.save(persisted)
     }
 
     func refreshHistoryOnDemand() {
@@ -204,6 +313,7 @@ final class RadarController: ObservableObject {
         let timer = Timer(timeInterval: interval + jitter, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 self?.scheduleRefresh(includeHistory: false)
+                self?.refreshPersonalAccount(force: false)
             }
         }
         // Coalesce wakeups on Intel Macs to reduce energy impact.
