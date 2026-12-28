@@ -1,0 +1,480 @@
+import AppKit
+import Foundation
+import Combine
+import ServiceManagement
+import ResetRadarCore
+
+@MainActor
+final class RadarController: ObservableObject {
+    @Published private(set) var snapshot: ResetSnapshot
+    @Published private(set) var isRefreshing: Bool = false
+    @Published var preferences: UserPreferences {
+        didSet {
+            savePreferences()
+            if oldValue.launchAtLogin != preferences.launchAtLogin {
+                updateLaunchAtLogin(preferences.launchAtLogin)
+            }
+            if oldValue.menuBarDisplayMode != preferences.menuBarDisplayMode {
+                onStateUpdated?(snapshot)
+            }
+            if !isSimulating && oldValue.idlePollIntervalSeconds != preferences.idlePollIntervalSeconds {
+                rescheduleTimer()
+            }
+        }
+    }
+    @Published private(set) var isSimulating: Bool = false
+    @Published var ntfyBearerToken: String = "" {
+        didSet {
+            KeychainStore.saveToken(ntfyBearerToken)
+        }
+    }
+    @Published private(set) var phoneTestStatus: String?
+
+    var onStateUpdated: ((ResetSnapshot) -> Void)?
+
+    private let httpClient: HTTPFetching
+    private let providers: [ResetDataProvider]
+    private let engine = ResetIntelligenceEngine()
+    private let store = SnapshotStore()
+    let notifications = NotificationManager()
+
+    private var persisted: PersistedRadarState
+    private var providerStatuses: [ProviderID: SourceStatus] = [:]
+    private var lastProviderFetchAttempt: [ProviderID: Date] = [:]
+    private var lastProviderResults: [ProviderID: ProviderFetchResult] = [:]
+    private var lastFullHistoryFetchAt: Date?
+    private var pollTimer: Timer?
+    private var activeTask: Task<Void, Never>?
+
+    private static let prefsKey = "ResetRadar.UserPreferences.v1"
+    private static let maxStoredKeys = 500
+    private static let historyRefreshInterval: TimeInterval = 30 * 60 // 30 min
+
+    init() {
+        let loadedPrefs = Self.loadPreferences()
+        self.preferences = loadedPrefs
+        let loadedState = store.load()
+        self.persisted = loadedState
+        self.snapshot = loadedState.snapshot ?? ResetSnapshot(state: .idle)
+        self.ntfyBearerToken = KeychainStore.loadToken()
+
+        self.httpClient = URLSessionHTTPClient()
+        self.providers = [
+            CodexResetProvider(),
+            TiboSayProvider(),
+            CodexResetsProvider(),
+            GPTResetsRSSProvider()
+        ]
+
+        for pid in ProviderID.allCases {
+            if let existing = loadedState.snapshot?.sourceStatuses.first(where: { $0.provider == pid }) {
+                providerStatuses[pid] = existing
+            } else {
+                providerStatuses[pid] = SourceStatus(
+                    provider: pid,
+                    state: loadedPrefs.isProviderEnabled(pid) ? .healthy : .disabled
+                )
+            }
+        }
+    }
+
+    func start() {
+        notifications.requestAuthorizationIfNeeded()
+        onStateUpdated?(snapshot)
+        scheduleRefresh(includeHistory: true)
+        rescheduleTimer()
+    }
+
+    func stop() {
+        pollTimer?.invalidate()
+        pollTimer = nil
+        activeTask?.cancel()
+    }
+
+    func handleSystemWake() {
+        guard !isSimulating else { return }
+        scheduleRefresh(includeHistory: false)
+        rescheduleTimer()
+    }
+
+    func manualRefresh() {
+        isSimulating = false
+        scheduleRefresh(includeHistory: false)
+    }
+
+    func refreshHistoryOnDemand() {
+        guard !isSimulating else { return }
+        let stale = lastFullHistoryFetchAt.map { Date().timeIntervalSince($0) > 120 } ?? true
+        if stale {
+            scheduleRefresh(includeHistory: true)
+        }
+    }
+
+    func acknowledgeCurrentHighlight() {
+        var changed = false
+        if let id = snapshot.highlightedEventID {
+            persisted.acknowledgedEventIDs.insert(id)
+            snapshot.state = (snapshot.primaryForecast?.percent24h ?? 0) >= preferences.highLikelihoodThresholdPercent ? .highLikelihood : .idle
+            changed = true
+        }
+        if snapshot.hasUnseenReset, let latestID = snapshot.lastConfirmedReset?.canonicalIdentity ?? snapshot.unseenResetID {
+            persisted.lastSeenResetID = latestID
+            snapshot.hasUnseenReset = false
+            snapshot.unseenResetID = nil
+            changed = true
+        }
+        if changed {
+            trimPersistedKeys()
+            persisted.snapshot = snapshot
+            store.save(persisted)
+            onStateUpdated?(snapshot)
+        }
+    }
+
+    func markResetSeen() {
+        guard snapshot.hasUnseenReset else { return }
+        if let latestID = snapshot.lastConfirmedReset?.canonicalIdentity ?? snapshot.unseenResetID {
+            persisted.lastSeenResetID = latestID
+        }
+        snapshot.hasUnseenReset = false
+        snapshot.unseenResetID = nil
+        persisted.snapshot = snapshot
+        store.save(persisted)
+        onStateUpdated?(snapshot)
+    }
+
+    func sendTestPhoneNotification() {
+        let server = preferences.ntfyServerURL
+        let topic = preferences.ntfyTopic.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !topic.isEmpty else {
+            phoneTestStatus = "Enter an ntfy topic first."
+            return
+        }
+        let token = ntfyBearerToken
+        phoneTestStatus = "Sending…"
+        Task { @MainActor in
+            let result = await PhoneNotificationSender.send(
+                serverURL: server,
+                topic: topic,
+                bearerToken: token.isEmpty ? nil : token,
+                title: "ResetRelay — Test Notification",
+                message: "iPhone push notifications via ntfy are configured correctly."
+            )
+            switch result {
+            case .success:
+                phoneTestStatus = "Sent! Check your iPhone."
+            case .failure(let err):
+                phoneTestStatus = "Failed: \(err.localizedDescription)"
+            }
+        }
+    }
+
+    #if DEBUG
+    // MARK: - Simulation Mode (Debug builds only)
+
+    func simulate(_ state: ResetState, notify: Bool = true) {
+        isSimulating = true
+        let sim = SimulationFixtures.snapshot(for: state)
+        snapshot = sim
+        onStateUpdated?(sim)
+        if notify, state.notificationCategory != nil {
+            notifications.sendNotification(
+                state: state,
+                snapshot: sim,
+                sourceURL: sim.activeEvent?.sourceURL,
+                isSimulated: true
+            )
+        }
+    }
+
+    func exitSimulation() {
+        isSimulating = false
+        snapshot = persisted.snapshot ?? ResetSnapshot(state: .idle)
+        onStateUpdated?(snapshot)
+        scheduleRefresh(includeHistory: false)
+    }
+    #endif
+
+    // MARK: - Coordinated Adaptive Polling (with timer tolerance)
+
+    private func rescheduleTimer() {
+        pollTimer?.invalidate()
+        let interval = currentPollInterval()
+        let jitter = Double.random(in: 0...10)
+        let timer = Timer(timeInterval: interval + jitter, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                self?.scheduleRefresh(includeHistory: false)
+            }
+        }
+        // Coalesce wakeups on Intel Macs to reduce energy impact.
+        timer.tolerance = interval >= 120 ? 25 : 10
+        RunLoop.main.add(timer, forMode: .common)
+        pollTimer = timer
+    }
+
+    private func currentPollInterval() -> TimeInterval {
+        switch snapshot.state {
+        case .highLikelihood, .officialHint, .announced, .rollingOut:
+            return max(60, preferences.activePollIntervalSeconds)
+        default:
+            return max(60, preferences.idlePollIntervalSeconds)
+        }
+    }
+
+    private func scheduleRefresh(includeHistory: Bool) {
+        guard !isSimulating else { return }
+        guard activeTask == nil else { return } // prevent overlapping cycles
+
+        activeTask = Task { [weak self] in
+            await self?.performRefresh(requestHistory: includeHistory)
+            await MainActor.run {
+                self?.activeTask = nil
+            }
+        }
+    }
+
+    private func performRefresh(requestHistory: Bool) async {
+        isRefreshing = true
+        defer { isRefreshing = false }
+
+        let now = Date()
+        let shouldFetchHistory = requestHistory
+            || !persisted.hasCompletedInitialSync
+            || (lastFullHistoryFetchAt.map { now.timeIntervalSince($0) >= Self.historyRefreshInterval } ?? true)
+
+        let eligibleProviders = providers.filter { provider in
+            guard preferences.isProviderEnabled(provider.id) else {
+                providerStatuses[provider.id]?.state = .disabled
+                return false
+            }
+            if let retryUntil = providerStatuses[provider.id]?.retryAfterUntil, retryUntil > now {
+                return false
+            }
+            if let lastAttempt = lastProviderFetchAttempt[provider.id] {
+                if now.timeIntervalSince(lastAttempt) < provider.id.minimumPollInterval {
+                    return false
+                }
+            }
+            return true
+        }
+
+        guard !eligibleProviders.isEmpty else { return }
+
+        let client = self.httpClient
+        // Perform all network I/O and JSON/XML parsing off the main actor.
+        let outcomes: [(ProviderID, Result<ProviderFetchResult, Error>)] = await Task.detached(priority: .utility) {
+            await withTaskGroup(of: (ProviderID, Result<ProviderFetchResult, Error>).self) { group in
+                for provider in eligibleProviders {
+                    group.addTask {
+                        do {
+                            let res = try await provider.fetch(using: client, includeHistory: shouldFetchHistory, now: now)
+                            return (provider.id, .success(res))
+                        } catch {
+                            return (provider.id, .failure(error))
+                        }
+                    }
+                }
+                var collected: [(ProviderID, Result<ProviderFetchResult, Error>)] = []
+                for await pair in group {
+                    collected.append(pair)
+                }
+                return collected
+            }
+        }.value
+
+        var anyContentChanged = false
+        var anyFullHistoryFetched = false
+
+        for (pid, outcome) in outcomes {
+            lastProviderFetchAttempt[pid] = now
+            var status = providerStatuses[pid] ?? SourceStatus(provider: pid)
+            status.lastAttemptAt = now
+
+            switch outcome {
+            case .success(let res):
+                if !res.contentUnchanged {
+                    lastProviderResults[pid] = res
+                    anyContentChanged = true
+                }
+                if res.fetchedFullHistory {
+                    anyFullHistoryFetched = true
+                }
+                status.lastSuccessAt = now
+                status.lastHTTPStatus = res.httpStatus
+                status.lastError = nil
+                status.consecutiveFailures = 0
+                status.retryAfterUntil = nil
+                status.usedCachedCopy = res.usedCachedCopy
+                if !res.contentUnchanged {
+                    status.providerReportedStale = res.providerReportedStale
+                    status.schemaValid = res.schemaValid
+                    if let updated = res.lastContentUpdatedAt {
+                        status.lastContentUpdatedAt = updated
+                    }
+                }
+                if !status.schemaValid || status.providerReportedStale {
+                    status.state = .degraded
+                } else {
+                    status.state = .healthy
+                }
+            case .failure(let err):
+                anyContentChanged = true
+                status.consecutiveFailures += 1
+                status.lastError = err.localizedDescription
+                let backoff: TimeInterval
+                if case let HTTPClientError.rateLimited(retryAfter) = err {
+                    backoff = max(retryAfter, pid.minimumPollInterval)
+                } else if case let HTTPClientError.httpStatus(_, retryAfter?) = err {
+                    backoff = max(retryAfter, pid.minimumPollInterval)
+                } else {
+                    let exp = min(pow(2.0, Double(status.consecutiveFailures)), 16.0)
+                    backoff = min(exp * 60.0, 900.0)
+                }
+                status.retryAfterUntil = now.addingTimeInterval(backoff)
+                status.state = status.consecutiveFailures >= 2 ? .offline : .degraded
+            }
+            providerStatuses[pid] = status
+        }
+
+        if anyFullHistoryFetched {
+            lastFullHistoryFetchAt = now
+        }
+
+        let allStatuses = ProviderID.allCases.compactMap { providerStatuses[$0] }
+
+        // Skip engine recomputation and disk write if every response was unchanged & healthy.
+        if !anyContentChanged && persisted.hasCompletedInitialSync {
+            snapshot.sourceStatuses = allStatuses
+            return
+        }
+
+        let resultsToAggregate = ProviderID.allCases
+            .filter { preferences.isProviderEnabled($0) }
+            .compactMap { lastProviderResults[$0] }
+
+        let previousState = snapshot.state
+        let previousSnap = persisted.snapshot
+        let ackIDs = persisted.acknowledgedEventIDs
+        let seenID = persisted.lastSeenResetID
+        let hadInitialSync = persisted.hasCompletedInitialSync
+        let prefs = preferences
+        let eng = engine
+
+        let newSnapshot = await Task.detached(priority: .utility) {
+            eng.buildSnapshot(
+                results: resultsToAggregate,
+                sourceStatuses: allStatuses,
+                previousSnapshot: previousSnap,
+                acknowledgedEventIDs: ackIDs,
+                lastSeenResetID: seenID,
+                hasCompletedInitialSync: hadInitialSync,
+                preferences: prefs,
+                now: now
+            )
+        }.value
+
+        let decision = NotificationPolicy.shouldNotify(
+            state: newSnapshot.state,
+            activeEvent: newSnapshot.activeEvent,
+            snapshot: newSnapshot,
+            hasCompletedInitialSync: persisted.hasCompletedInitialSync,
+            notifiedKeys: persisted.notifiedKeys,
+            preferences: preferences
+        )
+        var shouldPersist = false
+        if decision.notify, let key = decision.dedupKey {
+            persisted.notifiedKeys.insert(key)
+            notifications.sendNotification(
+                state: newSnapshot.state,
+                snapshot: newSnapshot,
+                sourceURL: newSnapshot.activeEvent?.sourceURL
+            )
+            if let cat = newSnapshot.state.notificationCategory,
+               preferences.isPhoneNotificationEnabled(cat) {
+                let copy = notifications.notificationContent(for: newSnapshot.state, snapshot: newSnapshot)
+                let server = preferences.ntfyServerURL
+                let topic = preferences.ntfyTopic
+                let token = ntfyBearerToken
+                let clickURL = newSnapshot.activeEvent?.sourceURL
+                Task.detached(priority: .utility) {
+                    _ = await PhoneNotificationSender.send(
+                        serverURL: server,
+                        topic: topic,
+                        bearerToken: token.isEmpty ? nil : token,
+                        title: copy.title,
+                        message: copy.body,
+                        clickURL: clickURL
+                    )
+                }
+            }
+            shouldPersist = true
+        }
+
+        if !persisted.hasCompletedInitialSync && !resultsToAggregate.isEmpty {
+            persisted.hasCompletedInitialSync = true
+            if let latestID = newSnapshot.lastConfirmedReset?.canonicalIdentity {
+                persisted.lastSeenResetID = latestID
+            }
+            shouldPersist = true
+        }
+
+        let semanticallyChanged = !snapshot.isSemanticallyEqual(to: newSnapshot)
+        if semanticallyChanged {
+            snapshot = newSnapshot
+            onStateUpdated?(newSnapshot)
+            shouldPersist = true
+        } else {
+            snapshot.sourceStatuses = allStatuses
+        }
+
+        if shouldPersist {
+            trimPersistedKeys()
+            persisted.snapshot = newSnapshot
+            store.save(persisted)
+        }
+
+        if previousState != newSnapshot.state {
+            rescheduleTimer()
+        }
+    }
+
+    private func trimPersistedKeys() {
+        if persisted.notifiedKeys.count > Self.maxStoredKeys {
+            persisted.notifiedKeys = Set(persisted.notifiedKeys.prefix(Self.maxStoredKeys))
+        }
+        if persisted.acknowledgedEventIDs.count > Self.maxStoredKeys {
+            persisted.acknowledgedEventIDs = Set(persisted.acknowledgedEventIDs.prefix(Self.maxStoredKeys))
+        }
+    }
+
+    // MARK: - Preferences & Launch at Login
+
+    private static func loadPreferences() -> UserPreferences {
+        guard let data = UserDefaults.standard.data(forKey: prefsKey),
+              let prefs = try? JSONDecoder().decode(UserPreferences.self, from: data) else {
+            return UserPreferences()
+        }
+        return prefs
+    }
+
+    private func savePreferences() {
+        if let data = try? JSONEncoder().encode(preferences) {
+            UserDefaults.standard.set(data, forKey: Self.prefsKey)
+        }
+    }
+
+    private func updateLaunchAtLogin(_ enabled: Bool) {
+        guard Bundle.main.bundleURL.pathExtension == "app" else { return }
+        if #available(macOS 13.0, *) {
+            do {
+                if enabled {
+                    try SMAppService.mainApp.register()
+                } else {
+                    try SMAppService.mainApp.unregister()
+                }
+            } catch {
+                // Non-fatal in unsigned dev builds
+            }
+        }
+    }
+}

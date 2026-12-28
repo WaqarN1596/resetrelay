@@ -1,0 +1,83 @@
+# ResetRelay
+
+A lightweight, native macOS menu bar application (`LSUIElement`) that passively monitors OpenAI Codex global usage-limit resets, tracks public forecasts, and delivers native macOS (and optional iPhone) notifications when meaningful events happen.
+
+> **Disclaimer:** ResetRelay is an independent community utility and is **not** affiliated with or endorsed by OpenAI.
+
+## Features
+
+- **Glanceable menu bar radar**: Vector icon with distinct shapes and semantic tints for idle, high likelihood, official hint, announced, rolling out, reported reset, banked reset, and stale/offline states.
+- **Display modes & tooltips**: Icon only, probability %, time since last reset, or automatic (compact during normal operation), plus hover tooltips.
+- **Compact popover**: Current status, 24h/48h forecast with independent `tibosay.com` comparison, historical peak hours in your local timezone, latest `@thsottiaux` signal, last reported reset with corroboration details, and direct link to your Codex usage dashboard.
+- **Optional iPhone notifications (`ntfy`)**: Free, open-source, zero-backend push notifications using a single HTTP `POST` per alert (optional Bearer token stored securely in **macOS Keychain**).
+- **Persistent unseen-reset badge**: Survives app restarts and stays visible independently of the temporary highlight duration until acknowledged.
+- **Ultra-lightweight**: Pure Swift/SwiftUI/AppKit (`macOS 13+`, universal `arm64` + `x86_64`), single `URLSession`, conditional `ETag`/`Last-Modified` requests, content-hash unchanged skipping, on-demand history fetching, timer tolerance for wakeup coalescing, and atomic local JSON caching. No Electron, browser, local server, or account required.
+
+## Data Sources & Attribution
+
+- **Primary**: `Data: codex-reset.com` — <https://codex-reset.com/> (OpenAPI 3.1, forecast, timeline, `@thsottiaux` feed; strictly polled `>= 60s` with identifying `User-Agent`).
+- **Secondary**: `tibosay.com` — <https://tibosay.com/> (cross-check, independent `oracle` estimate, Tibo `radar`, OpenAI status mirror).
+- **Secondary**: `codex-resets.com` — <https://codex-resets.com/> (lightweight status & history corroboration with strong `ETag`).
+- **Optional Tertiary**: `gpt-resets.com` — <https://gpt-resets.com/rss/resets.xml> (RSS 2.0 corroboration).
+
+See [RESEARCH.md](RESEARCH.md) for full provider evaluation and schema notes.
+
+## Optional iPhone Notifications (`ntfy`)
+
+Why `ntfy` instead of Pushover or a custom backend?
+- **Free & open-source** (official iOS app on the App Store, optional self-hosting).
+- **Zero polling & zero backend** — ResetRelay sends one fire-and-forget HTTP `POST` when a selected alert fires.
+- **Pushover** ($5 one-time iOS app) is a solid alternative if you prefer it, but `ntfy` requires no purchase or account setup.
+
+Setup:
+1. Install **ntfy** on your iPhone and subscribe to a hard-to-guess private topic (e.g., `codex-reset-<random>`).
+2. Open **ResetRelay → Settings → Phone Notifications (ntfy)**.
+3. Enable the toggle, enter your server URL (default `https://ntfy.sh`) and topic, and optionally paste a Bearer token (stored in macOS Keychain).
+4. Click **Send Test**.
+
+> **Note:** Because there is no cloud backend, phone notifications require your Mac to be **awake and connected to the internet**.
+
+## Build & Install
+
+### Requirements
+- macOS 13.0 or newer
+- Xcode 15+ (Swift 5.9+)
+
+### Run Unit Tests
+```bash
+swift test
+```
+
+### Build Universal Release App
+Open `ResetRadar.xcodeproj` in Xcode and build the `ResetRadar` scheme, or run:
+
+```bash
+xcodebuild -project ResetRadar.xcodeproj -scheme ResetRadar -configuration Release -derivedDataPath build/DerivedData build
+```
+
+Drag `build/DerivedData/Build/Products/Release/ResetRadar.app` (displays as **ResetRelay**) into `/Applications`.
+
+## Signing, Notarization & Distribution Notes
+
+Local builds are ad-hoc signed (`Sign to Run Locally`). Before publishing binaries on GitHub:
+1. Select your **Apple Developer Team** in Xcode.
+2. Enable **Hardened Runtime** and sign with a **Developer ID Application** certificate.
+3. Notarize and staple the `.app`/`.dmg` via `xcrun notarytool` and `xcrun stapler`.
+4. `SMAppService` launch-at-login requires proper signing and placement in `/Applications`.
+
+## Roadmap
+
+- **V0.1 (Current)**: Public reset monitoring, dual `codex-reset.com` forecasts, dynamic signal classification, native & optional `ntfy` iPhone notifications, custom icon, CI workflow.
+- **V0.2 (Planned)**: Optional local Codex CLI (`app-server`) personal usage & reset verification (read-only).
+- **V0.3 (Planned)**: Banked reset expiration management, reminders, and compact usage pacing.
+- **V0.4 (Planned)**: Opt-in automatic banked reset redemption with strict safety gates.
+- **V0.5–V1.0 (Planned)**: Sustained profiling, Developer ID signing, notarization, and public release.
+
+## Known Limitations
+
+- Public trackers cannot verify individual personal Codex quota resets — reports are explicitly labeled as public tracker reports.
+- Existing local storage stays under `~/Library/Application Support/ResetRadar/` and bundle ID `com.resetradar.app` to preserve user preferences, cache, and notification history across the rename to **ResetRelay**.
+
+## License
+
+MIT — see [LICENSE](LICENSE).

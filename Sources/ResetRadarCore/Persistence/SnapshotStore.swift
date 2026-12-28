@@ -1,0 +1,104 @@
+import Foundation
+
+public struct PersistedRadarState: Codable, Sendable {
+    public var snapshot: ResetSnapshot?
+    public var notifiedKeys: Set<String>
+    public var acknowledgedEventIDs: Set<String>
+    public var lastSeenResetID: String?
+    public var hasCompletedInitialSync: Bool
+
+    public init(
+        snapshot: ResetSnapshot? = nil,
+        notifiedKeys: Set<String> = [],
+        acknowledgedEventIDs: Set<String> = [],
+        lastSeenResetID: String? = nil,
+        hasCompletedInitialSync: Bool = false
+    ) {
+        self.snapshot = snapshot
+        self.notifiedKeys = notifiedKeys
+        self.acknowledgedEventIDs = acknowledgedEventIDs
+        self.lastSeenResetID = lastSeenResetID
+        self.hasCompletedInitialSync = hasCompletedInitialSync
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        snapshot = try c.decodeIfPresent(ResetSnapshot.self, forKey: .snapshot)
+        notifiedKeys = try c.decodeIfPresent(Set<String>.self, forKey: .notifiedKeys) ?? []
+        acknowledgedEventIDs = try c.decodeIfPresent(Set<String>.self, forKey: .acknowledgedEventIDs) ?? []
+        lastSeenResetID = try c.decodeIfPresent(String.self, forKey: .lastSeenResetID)
+        hasCompletedInitialSync = try c.decodeIfPresent(Bool.self, forKey: .hasCompletedInitialSync) ?? false
+    }
+}
+
+/// Atomic local JSON persistence stored inside Application Support (no cloud, no account).
+public final class SnapshotStore: Sendable {
+    private let fileURL: URL
+
+    public init(directory: URL? = nil, filename: String = "radar_state.json") {
+        let baseDir: URL
+        if let directory {
+            baseDir = directory
+        } else {
+            let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+            baseDir = appSupport.appendingPathComponent("ResetRadar", isDirectory: true)
+        }
+        try? FileManager.default.createDirectory(at: baseDir, withIntermediateDirectories: true)
+        self.fileURL = baseDir.appendingPathComponent(filename)
+    }
+
+    public func load() -> PersistedRadarState {
+        guard let data = try? Data(contentsOf: fileURL) else {
+            return PersistedRadarState()
+        }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return (try? decoder.decode(PersistedRadarState.self, from: data)) ?? PersistedRadarState()
+    }
+
+    public func save(_ state: PersistedRadarState) {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        encoder.outputFormatting = [.sortedKeys]
+        guard let data = try? encoder.encode(state) else { return }
+        try? data.write(to: fileURL, options: .atomic)
+    }
+}
+
+/// Pure notification-suppression helper shared by app & unit tests.
+public enum NotificationPolicy {
+    public static func shouldNotify(
+        state: ResetState,
+        activeEvent: ResetEvent?,
+        snapshot: ResetSnapshot,
+        hasCompletedInitialSync: Bool,
+        notifiedKeys: Set<String>,
+        preferences: UserPreferences
+    ) -> (notify: Bool, dedupKey: String?) {
+        // Never notify on initial launch historical backfill
+        guard hasCompletedInitialSync else { return (false, nil) }
+        guard let category = state.notificationCategory else { return (false, nil) }
+        guard preferences.isNotificationEnabled(category) else { return (false, nil) }
+
+        // Suppress alert if event explicitly excludes the user's selected plan
+        if let event = activeEvent, event.explicitlyExcludes(plan: preferences.selectedPlan) {
+            return (false, nil)
+        }
+
+        let key: String
+        if let event = activeEvent {
+            key = "\(state.rawValue):\(event.canonicalIdentity)"
+        } else if state == .highLikelihood {
+            // Rate-limit high-likelihood notifications to once per UTC day bucket
+            let dayBucket = Int(snapshot.generatedAt.timeIntervalSince1970 / 86400)
+            key = "highLikelihood:\(dayBucket)"
+        } else {
+            return (false, nil)
+        }
+
+        if notifiedKeys.contains(key) {
+            return (false, nil)
+        }
+        return (true, key)
+    }
+}

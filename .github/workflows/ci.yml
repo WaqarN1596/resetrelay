@@ -1,0 +1,27 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test-and-build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run ResetRadarCore unit tests
+        run: swift test
+
+      - name: Build ResetRelay (Release)
+        run: |
+          xcodebuild \
+            -project ResetRadar.xcodeproj \
+            -scheme ResetRadar \
+            -configuration Release \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGN_IDENTITY="-" \
+            CODE_SIGNING_ALLOWED=NO \
+            build
