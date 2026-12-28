@@ -151,6 +151,52 @@ struct SettingsView: View {
                             .padding(.leading, 8)
                         }
 
+                        Divider()
+                            .padding(.vertical, 2)
+
+                        Text("Automatic Redemption (Opt-in)")
+                            .font(.caption.weight(.semibold))
+                            .foregroundColor(.orange)
+
+                        Toggle(
+                            "Auto-redeem expiring banked resets",
+                            isOn: Binding(
+                                get: { controller.preferences.autoRedemptionEnabled },
+                                set: { controller.authorizeAndEnableAutoRedemption($0) }
+                            )
+                        )
+                        .font(.caption)
+                        .disabled(p.connectionState != .connected && !controller.preferences.autoRedemptionEnabled)
+
+                        if controller.preferences.autoRedemptionEnabled {
+                            Picker("Redeem before expiry", selection: binding(\.autoRedemptionLeadTimeMinutes)) {
+                                ForEach(AutoRedemptionEngine.allowedLeadTimesMinutes, id: \.self) { mins in
+                                    Text("\(mins) min before").tag(mins)
+                                }
+                            }
+                            .font(.caption)
+
+                            Toggle("Notify on redemption outcomes", isOn: binding(\.autoRedemptionNotificationsEnabled))
+                                .font(.caption)
+
+                            Text("Redeeming a banked reset is irreversible and may replace remaining quota. Requires your Mac to be awake and online; cannot be guaranteed during sleep or outages.")
+                                .font(.caption2)
+                                .foregroundColor(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        } else {
+                            Text("Optional safety net that redeems an expiring banked reset for the currently connected account only.")
+                                .font(.caption2)
+                                .foregroundColor(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+
+                        if let lastRecord = controller.redemptionLedger.first {
+                            Text("Last outcome: \(lastRecord.status.rawValue.capitalized) — \(lastRecord.outcomeMessage ?? "")")
+                                .font(.caption2)
+                                .foregroundColor(.secondary)
+                                .lineLimit(2)
+                        }
+
                         HStack(spacing: 8) {
                             Button(controller.isRefreshingPersonal ? "Checking…" : "Reconnect / Refresh") {
                                 controller.refreshPersonalAccount(force: true)
@@ -164,7 +210,7 @@ struct SettingsView: View {
                             .controlSize(.small)
                         }
 
-                        Text("Read-only via local `codex app-server`. Never reads browser cookies, extracts tokens, or sends account data to public providers.")
+                        Text("Account monitoring is read-only via local `codex app-server`. Only explicitly authorized automatic redemption can consume an expiring banked reset credit. Never reads browser cookies, extracts tokens, or sends account data to public providers.")
                             .font(.caption2)
                             .foregroundColor(.secondary)
                     }

@@ -73,6 +73,23 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
         center.add(request, withCompletionHandler: nil)
     }
 
+    func sendAutoRedemptionNotification(outcome: AutoRedemptionOutcome, message: String) {
+        guard let center else { return }
+        let content = UNMutableNotificationContent()
+        content.title = "ResetRelay — \(outcome.displayName)"
+        content.body = message
+        content.sound = .default
+        content.categoryIdentifier = Self.categoryID
+        content.userInfo = ["sourceURL": "https://chatgpt.com/codex/settings/usage"]
+
+        let request = UNNotificationRequest(
+            identifier: "resetrelay-autoredeem-\(UUID().uuidString)",
+            content: content,
+            trigger: nil
+        )
+        center.add(request, withCompletionHandler: nil)
+    }
+
     func sendBankedExpiryNotification(candidate: BankedExpiryReminderCandidate) {
         guard let center else { return }
         let content = UNMutableNotificationContent()

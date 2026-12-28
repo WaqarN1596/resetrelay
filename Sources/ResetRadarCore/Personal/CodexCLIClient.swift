@@ -30,7 +30,7 @@ public protocol PersonalCodexFetching: Sendable {
 /// Strictly read-only, short-lived stdio JSON-RPC client for the local `codex app-server`.
 /// Only calls `initialize`, `account/read`, and `account/rateLimits/read`.
 /// Spawns on demand, enforces a tight wall-clock deadline, and reaps the child immediately.
-public struct CodexCLIClient: PersonalCodexFetching, Sendable {
+public struct CodexCLIClient: PersonalCodexFetching, AutoRedemptionExecuting, Sendable {
     public let timeoutSeconds: TimeInterval
 
     public init(timeoutSeconds: TimeInterval = 8) {
@@ -229,6 +229,27 @@ public struct CodexCLIClient: PersonalCodexFetching, Sendable {
 
     // MARK: - Short-lived stdio JSON-RPC session (strictly read-only)
 
+    /// Redacts email-like strings and common token formats from subprocess diagnostics
+    /// before displaying them in the UI or storing error strings.
+    public static func sanitizeDiagnostic(_ raw: String?, maxLength: Int = 240) -> String {
+        var cleaned = TextSanitizer.clean(raw, maxLength: maxLength * 2)
+        guard !cleaned.isEmpty else { return "" }
+
+        let patterns: [(String, String)] = [
+            (#"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}"#, "[redacted-email]"),
+            (#"(?i)bearer\s+[A-Za-z0-9._\-]+"#, "Bearer [redacted]"),
+            (#"\bsk-[A-Za-z0-9_\-]{12,}\b"#, "[redacted-token]"),
+            (#"\beyJ[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+\b"#, "[redacted-jwt]")
+        ]
+        for (pattern, replacement) in patterns {
+            if let regex = try? NSRegularExpression(pattern: pattern) {
+                let range = NSRange(cleaned.startIndex..., in: cleaned)
+                cleaned = regex.stringByReplacingMatches(in: cleaned, range: range, withTemplate: replacement)
+            }
+        }
+        return TextSanitizer.clean(cleaned, maxLength: maxLength)
+    }
+
     private static func runReadOnlySession(executableURL: URL, timeout: TimeInterval) throws -> (Data, Data) {
         let proc = Process()
         proc.executableURL = executableURL
@@ -283,7 +304,7 @@ public struct CodexCLIClient: PersonalCodexFetching, Sendable {
                 guard let line = reader.readLine(timeout: remaining) else {
                     if !proc.isRunning {
                         let stderrData = stderrPipe.fileHandleForReading.availableData
-                        let stderrSnippet = TextSanitizer.clean(String(data: stderrData, encoding: .utf8), maxLength: 240)
+                        let stderrSnippet = sanitizeDiagnostic(String(data: stderrData, encoding: .utf8), maxLength: 240)
                         if stderrSnippet.lowercased().contains("node: no such file") {
                             throw CodexCLIError.rpcError("Node.js was not found in PATH for the Codex CLI wrapper. Ensure Node.js is installed or set a custom executable path.")
                         }
@@ -339,6 +360,180 @@ public struct CodexCLIClient: PersonalCodexFetching, Sendable {
         let accountData = try sendRequest(id: 2, method: "account/read", params: [:])
         let rateLimitsData = try sendRequest(id: 3, method: "account/rateLimits/read", params: [:])
         return (accountData, rateLimitsData)
+    }
+
+    // MARK: - Explicitly Authorized Redemption (V0.4)
+
+    /// Re-verifies account identity and exact credit availability inside the same short-lived
+    /// app-server session before calling `account/rateLimitResetCredit/consume`.
+    /// Never omits `creditId` and fails closed on any unknown outcome.
+    public func consumeResetCredit(
+        creditID: String,
+        idempotencyKey: String,
+        expectedAccountKey: String,
+        customExecutablePath: String? = nil
+    ) async -> (outcome: AutoRedemptionOutcome, message: String) {
+        let trimmedCredit = creditID.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedKey = idempotencyKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedCredit.isEmpty, !trimmedKey.isEmpty, !expectedAccountKey.isEmpty else {
+            return (.failed, "Missing credit ID, idempotency key, or authorized account key.")
+        }
+        guard let executableURL = Self.discoverExecutable(customPath: customExecutablePath) else {
+            return (.failed, "Codex CLI not found.")
+        }
+        do {
+            return try Self.runAuthorizedConsumeSession(
+                executableURL: executableURL,
+                creditID: trimmedCredit,
+                idempotencyKey: trimmedKey,
+                expectedAccountKey: expectedAccountKey,
+                timeout: max(timeoutSeconds, 12)
+            )
+        } catch let err as CodexCLIError {
+            if case .timeout = err {
+                return (.uncertain, "Redemption timed out — reconcile against fresh account state before retrying.")
+            }
+            return (.failed, err.errorDescription ?? "Redemption failed.")
+        } catch {
+            return (.uncertain, "Uncertain redemption result: \(error.localizedDescription)")
+        }
+    }
+
+    public static func parseConsumeOutcome(data: Data) throws -> AutoRedemptionOutcome {
+        guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let raw = obj["outcome"] as? String else {
+            throw CodexCLIError.malformedResponse("Missing outcome field in consume response.")
+        }
+        switch raw {
+        case "reset": return .reset
+        case "alreadyRedeemed": return .alreadyRedeemed
+        case "nothingToReset": return .nothingToReset
+        case "noCredit": return .noCredit
+        default:
+            throw CodexCLIError.malformedResponse("Unknown consume outcome: \(raw)")
+        }
+    }
+
+    private static func runAuthorizedConsumeSession(
+        executableURL: URL,
+        creditID: String,
+        idempotencyKey: String,
+        expectedAccountKey: String,
+        timeout: TimeInterval
+    ) throws -> (AutoRedemptionOutcome, String) {
+        let proc = Process()
+        proc.executableURL = executableURL
+        proc.arguments = ["app-server"]
+        proc.environment = buildSubprocessEnvironment(executableURL: executableURL)
+
+        let stdinPipe = Pipe()
+        let stdoutPipe = Pipe()
+        let stderrPipe = Pipe()
+        proc.standardInput = stdinPipe
+        proc.standardOutput = stdoutPipe
+        proc.standardError = stderrPipe
+
+        try proc.run()
+        defer {
+            try? stdinPipe.fileHandleForWriting.close()
+            if proc.isRunning {
+                proc.terminate()
+                let killDeadline = Date().addingTimeInterval(0.5)
+                while proc.isRunning && Date() < killDeadline {
+                    Thread.sleep(forTimeInterval: 0.02)
+                }
+                if proc.isRunning {
+                    kill(proc.processIdentifier, SIGKILL)
+                }
+            }
+            proc.waitUntilExit()
+        }
+
+        let deadline = Date().addingTimeInterval(timeout)
+        let reader = LineBufferReader(handle: stdoutPipe.fileHandleForReading)
+
+        func sendRequest(id: Int, method: String, params: [String: Any]) throws -> Data {
+            let payload: [String: Any] = ["jsonrpc": "2.0", "id": id, "method": method, "params": params]
+            var encoded = try JSONSerialization.data(withJSONObject: payload)
+            encoded.append(0x0A)
+            stdinPipe.fileHandleForWriting.write(encoded)
+
+            while Date() < deadline {
+                let remaining = max(0.05, deadline.timeIntervalSinceNow)
+                guard let line = reader.readLine(timeout: remaining) else {
+                    if !proc.isRunning {
+                        let stderrData = stderrPipe.fileHandleForReading.availableData
+                        let stderrSnippet = sanitizeDiagnostic(String(data: stderrData, encoding: .utf8), maxLength: 240)
+                        throw CodexCLIError.rpcError(stderrSnippet.isEmpty ? "codex app-server exited (code \(proc.terminationStatus))." : stderrSnippet)
+                    }
+                    throw CodexCLIError.timeout(method)
+                }
+                guard !line.isEmpty,
+                      let obj = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
+                      let respID = obj["id"] as? Int, respID == id else { continue }
+                if let errObj = obj["error"] as? [String: Any] {
+                    throw CodexCLIError.rpcError((errObj["message"] as? String) ?? "RPC error")
+                }
+                guard let result = obj["result"] else {
+                    throw CodexCLIError.malformedResponse("Missing result for \(method)")
+                }
+                return try JSONSerialization.data(withJSONObject: result)
+            }
+            throw CodexCLIError.timeout(method)
+        }
+
+        _ = try sendRequest(
+            id: 1,
+            method: "initialize",
+            params: [
+                "clientInfo": ["name": "resetrelay", "title": "ResetRelay", "version": "0.4.0"],
+                "capabilities": ["experimentalApi": true]
+            ]
+        )
+        if var initNotif = try? JSONSerialization.data(withJSONObject: ["jsonrpc": "2.0", "method": "initialized"]) {
+            initNotif.append(0x0A)
+            stdinPipe.fileHandleForWriting.write(initNotif)
+        }
+
+        // Re-verify active account identity inside the same session
+        let accountData = try sendRequest(id: 2, method: "account/read", params: [:])
+        let parsedAccount = try Self.parseAccountResponse(data: accountData)
+        guard let activeKey = parsedAccount.accountKey, activeKey == expectedAccountKey else {
+            return (.failed, "Active account no longer matches authorized account.")
+        }
+
+        // Re-verify exact credit ID is still available & unexpired
+        let rateData = try sendRequest(id: 3, method: "account/rateLimits/read", params: [:])
+        let parsedRates = try Self.parseRateLimitsResponse(data: rateData)
+        guard let credit = parsedRates.bankedCredits.first(where: { $0.id == creditID }),
+              credit.status == .available,
+              credit.resetType == "codexRateLimits",
+              let exp = credit.expiresAt,
+              exp > Date() else {
+            return (.noCredit, "Target credit is no longer available or has expired.")
+        }
+
+        // Sole write RPC — always passes explicit non-empty creditId and durable idempotencyKey
+        let consumeData = try sendRequest(
+            id: 4,
+            method: "account/rateLimitResetCredit/consume",
+            params: [
+                "creditId": creditID,
+                "idempotencyKey": idempotencyKey
+            ]
+        )
+        let outcome = try Self.parseConsumeOutcome(data: consumeData)
+        let message: String
+        switch outcome {
+        case .reset: message = "Banked reset redeemed successfully."
+        case .alreadyRedeemed: message = "Banked reset was already redeemed."
+        case .nothingToReset: message = "No eligible rate-limit window to reset right now."
+        case .noCredit: message = "No earned banked reset credit available."
+        case .uncertain: message = "Uncertain outcome — reconcile before retrying."
+        case .failed: message = "Redemption failed."
+        case .canceled: message = "Redemption canceled."
+        }
+        return (outcome, message)
     }
 
     // MARK: - Pure Static Decoders (unit-testable with mock JSON-RPC responses)

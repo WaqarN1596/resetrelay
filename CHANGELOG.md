@@ -2,7 +2,17 @@
 
 All notable changes to ResetRelay will be documented in this file.
 
-## [0.3.0] — Unreleased (`feature/banked-reset-management`)
+## [0.4.0] — Unreleased (`feature/automatic-redemption`)
+
+### Added
+- Opt-in, disabled-by-default **Automatic Banked Reset Redemption** (`AutoRedemptionEngine`) with 8 safety gates: personal integration enabled, explicit opt-in, active account SHA-256 match, snapshot freshness (`<= 10m`), exact opaque `creditId` + `codexRateLimits` type, within `[expiry - leadTime, expiry)` window (`5/10/15/30/60` min, default `15m`), two-snapshot agreement, and durable ledger non-terminal check.
+- Deterministic RFC-4122 UUID idempotency keys persisted before sending `account/rateLimitResetCredit/consume`; in-session re-verification of account identity and credit availability; fail-closed unknown outcome parsing; post-attempt reconciliation.
+- Compact auto-redemption status, next trigger timestamp, cancel action, and last outcome inside the conditional **BANKED RESETS** section and **Settings → Personal Codex Integration**.
+- Dedicated one-shot `redemptionDeadlineTimer` scheduled directly at `expiresAt - leadTime` (independent of ordinary polling intervals, ensuring even 5-minute lead times fire reliably).
+- Pre-write re-verification of authorization/cancellation, `clearPersonalAccountData()` revoking authorization while preserving `redemptionLedger` and `canceledRedemptionCreditIDs`, and `CodexCLIClient.sanitizeDiagnostic` redacting emails/tokens from subprocess `stderr`.
+- 9 new safety regression tests (`55/55` total passing). Note: live end-to-end redemption against a real banked credit remains unverified because the test account has `0` available credits.
+
+## [0.3.0] — 2026-12-28
 
 ### Added
 - Strictly read-only `BankedResetManager` analyzing credit lifecycle (`available`, `expired`, `redeemed`, `redeeming`, `unavailable`, `unknown`), sorting earliest-expiring eligible credit first, and distinguishing missing credit data (`nil`) from `0`.

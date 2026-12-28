@@ -13,6 +13,7 @@
 - External links are restricted to `http`/`https` schemes.
 - Optional `ntfy` Bearer tokens are stored in **macOS Keychain**, never in `UserDefaults` or JSON caches.
 - Automatic development/simulation controls are excluded from production Release builds via `#if DEBUG`.
+- **Automatic banked reset redemption (V0.4+)**: Strictly opt-in and disabled by default. Requires explicit authorization bound to the active account's SHA-256 fingerprint, two agreeing fresh snapshots, an exact opaque `creditId`, a durable pre-write deterministic `idempotencyKey`, and in-session re-verification before invoking `account/rateLimitResetCredit/consume`. Unknown outcomes fail closed without blind retry.
 
 ## Reporting a Vulnerability
 

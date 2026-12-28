@@ -69,8 +69,8 @@ Local builds are ad-hoc signed (`Sign to Run Locally`). Before publishing binari
 
 - **V0.1 (Completed)**: Public reset monitoring, dual `codex-reset.com` forecasts, dynamic signal classification, native & optional `ntfy` iPhone notifications, custom icon, CI workflow.
 - **V0.2 (Completed)**: Optional local Codex CLI (`app-server`) personal usage & reset verification (strictly read-only).
-- **V0.3 (Branch `feature/banked-reset-management`)**: Banked reset expiration management, configurable reminders (`24h`/`6h`/`1h`/`15m`), and compact usage pacing calculator (read-only).
-- **V0.4 (Planned)**: Opt-in automatic banked reset redemption with strict safety gates.
+- **V0.3 (Completed)**: Banked reset expiration management, configurable reminders (`24h`/`6h`/`1h`/`15m`), and compact usage pacing calculator (read-only).
+- **V0.4 (Branch `feature/automatic-redemption`)**: Opt-in automatic banked reset redemption with strict safety gates, two-snapshot confirmation, and durable idempotency ledger.
 - **V0.5–V1.0 (Planned)**: Sustained profiling, Developer ID signing, notarization, and public release.
 
 ## Known Limitations

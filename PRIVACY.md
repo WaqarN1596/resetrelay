@@ -25,3 +25,4 @@ Personal Codex integration (V0.2+) is **optional and disabled by default**. When
 - Account identities are hashed with SHA-256 in memory; raw email addresses are neither displayed in the main popover nor stored in the local cache.
 - Personal account data is **never** sent to public reset-tracking providers.
 - You can disable integration or clear cached personal data at any time from **Settings → Personal Codex Integration**.
+- **Optional automatic redemption (V0.4+)**: Disabled by default. When explicitly enabled for the active account, ResetRelay stores a SHA-256 account fingerprint and a bounded local redemption transaction ledger (`redemptionLedger`, max 50 entries) inside `radar_state.json`. No credentials or raw email addresses are stored or transmitted.
