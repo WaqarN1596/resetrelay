@@ -120,6 +120,12 @@ struct PopoverView: View {
                 if controller.preferences.personalIntegrationEnabled {
                     Divider()
                     personalUsageSection
+
+                    let bankedSummary = BankedResetManager.summarize(snapshot: controller.personalSnapshot)
+                    if bankedSummary.shouldDisplaySection {
+                        Divider()
+                        bankedResetsSection(bankedSummary)
+                    }
                 }
             }
             .padding(.horizontal, 12)
@@ -566,6 +572,113 @@ struct PopoverView: View {
                         .foregroundColor(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
+            }
+        }
+    }
+
+    // MARK: - Conditional Banked Resets Section
+
+    private func bankedResetsSection(_ summary: BankedResetSummary) -> some View {
+        let expanded = controller.preferences.bankedResetsExpanded
+
+        return VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 6) {
+                Button {
+                    controller.preferences.bankedResetsExpanded.toggle()
+                } label: {
+                    HStack(spacing: 5) {
+                        Text("Banked Resets")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundColor(.orange)
+                            .textCase(.uppercase)
+
+                        if let count = summary.availableCount {
+                            Text("\(count)")
+                                .font(.system(size: 9.5, weight: .bold))
+                                .foregroundColor(.orange)
+                                .padding(.horizontal, 4.5)
+                                .padding(.vertical, 1)
+                                .background(Color.orange.opacity(0.16))
+                                .cornerRadius(3.5)
+                        }
+
+                        if summary.credits.count > 1 {
+                            Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                                .font(.system(size: 8.5, weight: .semibold))
+                                .foregroundColor(.secondary)
+                        }
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Toggle Banked Resets details")
+
+                Spacer()
+
+                Link(destination: codexUsageURL) {
+                    HStack(spacing: 2) {
+                        Text("Manage")
+                        Image(systemName: "arrow.up.right")
+                            .font(.system(size: 8, weight: .semibold))
+                    }
+                    .font(.caption2.weight(.medium))
+                }
+                .help("Open Codex usage dashboard")
+            }
+
+            if let urgent = summary.mostUrgentAvailable {
+                HStack(alignment: .firstTextBaseline) {
+                    if let exp = urgent.credit.expiresAt {
+                        Text("Expires \(DateParsing.relativeString(from: exp))")
+                            .font(.caption.weight(.medium))
+                            .foregroundColor(.orange)
+                        Spacer()
+                        Text(DateParsing.localResetTimestampString(exp))
+                            .font(.caption2)
+                            .foregroundColor(.secondary)
+                    } else {
+                        Text(urgent.credit.title ?? "Available banked reset")
+                            .font(.caption.weight(.medium))
+                        Spacer()
+                        Text("No expiration")
+                            .font(.caption2)
+                            .foregroundColor(.secondary)
+                    }
+                }
+            }
+
+            if let pacing = summary.pacingPlan {
+                Text(pacing.summaryNote)
+                    .font(.caption2)
+                    .foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            if expanded && summary.credits.count > 1 {
+                VStack(alignment: .leading, spacing: 3) {
+                    ForEach(summary.credits.dropFirst()) { item in
+                        HStack {
+                            Text(item.credit.title ?? item.credit.resetType)
+                                .font(.caption2)
+                            Spacer()
+                            Text(item.lifecycleState.displayName)
+                                .font(.caption2)
+                                .foregroundColor(item.lifecycleState == .available ? .orange : .secondary)
+                            if let exp = item.credit.expiresAt {
+                                Text("· \(DateParsing.localResetTimestampString(exp))")
+                                    .font(.caption2)
+                                    .foregroundColor(.secondary)
+                            }
+                        }
+                    }
+                }
+                .padding(.top, 2)
+            }
+
+            if controller.preferences.bankedExpiryRemindersEnabled {
+                Text("Expiry reminders active")
+                    .font(.system(size: 9.5))
+                    .foregroundColor(.secondary.opacity(0.85))
             }
         }
     }
