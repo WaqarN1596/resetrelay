@@ -740,6 +740,9 @@ public struct UserPreferences: Codable, Equatable, Sendable {
     public var personalUsageCollapsed: Bool = false
     public var personalResetNotificationsEnabled: Bool = true
     public var personalPollIntervalSeconds: TimeInterval = 600
+    public var bankedResetsExpanded: Bool = false
+    public var bankedExpiryRemindersEnabled: Bool = true
+    public var enabledExpiryReminderIntervals: Set<Int> = [1440, 360, 60, 15]
 
     public init() {}
 
@@ -766,6 +769,9 @@ public struct UserPreferences: Codable, Equatable, Sendable {
         personalUsageCollapsed = try c.decodeIfPresent(Bool.self, forKey: .personalUsageCollapsed) ?? false
         personalResetNotificationsEnabled = try c.decodeIfPresent(Bool.self, forKey: .personalResetNotificationsEnabled) ?? true
         personalPollIntervalSeconds = try c.decodeIfPresent(TimeInterval.self, forKey: .personalPollIntervalSeconds) ?? 600
+        bankedResetsExpanded = try c.decodeIfPresent(Bool.self, forKey: .bankedResetsExpanded) ?? false
+        bankedExpiryRemindersEnabled = try c.decodeIfPresent(Bool.self, forKey: .bankedExpiryRemindersEnabled) ?? true
+        enabledExpiryReminderIntervals = try c.decodeIfPresent(Set<Int>.self, forKey: .enabledExpiryReminderIntervals) ?? [1440, 360, 60, 15]
     }
 
     public func isProviderEnabled(_ id: ProviderID) -> Bool {

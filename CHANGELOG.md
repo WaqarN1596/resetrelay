@@ -2,7 +2,16 @@
 
 All notable changes to ResetRelay will be documented in this file.
 
-## [0.2.0] — Unreleased (`feature/personal-codex-integration`)
+## [0.3.0] — Unreleased (`feature/banked-reset-management`)
+
+### Added
+- Strictly read-only `BankedResetManager` analyzing credit lifecycle (`available`, `expired`, `redeemed`, `redeeming`, `unavailable`, `unknown`), sorting earliest-expiring eligible credit first, and distinguishing missing credit data (`nil`) from `0`.
+- Local usage pacing calculator computing remaining percentage points per hour/day before credit expiry, detecting when a normal scheduled refill happens before expiry, and handling zero remaining allowance.
+- Conditional orange **BANKED RESETS** popover section (hidden completely when disabled or when zero available credits exist) with multi-credit expansion, reminder status, and Codex usage dashboard link.
+- Configurable expiration reminders (`24h`, `6h`, `1h`, `15m`) reusing native macOS and optional `ntfy` notifications with single-most-urgent wake selection, account scoping, staleness guards, and restart-safe deduplication (`sentExpiryReminderKeys`).
+- 9 new regression tests (`46/46` total passing).
+
+## [0.2.0] — 2026-12-28
 
 ### Added
 - Optional, strictly read-only local Codex CLI (`codex app-server`) integration using `account/read` and `account/rateLimits/read`.

@@ -5,6 +5,7 @@ public struct PersistedRadarState: Codable, Sendable {
     public var personalSnapshot: PersonalAccountSnapshot?
     public var personalResetEvents: [PersonalResetEvent]
     public var notifiedKeys: Set<String>
+    public var sentExpiryReminderKeys: Set<String>
     public var acknowledgedEventIDs: Set<String>
     public var lastSeenResetID: String?
     public var hasCompletedInitialSync: Bool
@@ -14,6 +15,7 @@ public struct PersistedRadarState: Codable, Sendable {
         personalSnapshot: PersonalAccountSnapshot? = nil,
         personalResetEvents: [PersonalResetEvent] = [],
         notifiedKeys: Set<String> = [],
+        sentExpiryReminderKeys: Set<String> = [],
         acknowledgedEventIDs: Set<String> = [],
         lastSeenResetID: String? = nil,
         hasCompletedInitialSync: Bool = false
@@ -22,6 +24,7 @@ public struct PersistedRadarState: Codable, Sendable {
         self.personalSnapshot = personalSnapshot
         self.personalResetEvents = personalResetEvents
         self.notifiedKeys = notifiedKeys
+        self.sentExpiryReminderKeys = sentExpiryReminderKeys
         self.acknowledgedEventIDs = acknowledgedEventIDs
         self.lastSeenResetID = lastSeenResetID
         self.hasCompletedInitialSync = hasCompletedInitialSync
@@ -33,6 +36,7 @@ public struct PersistedRadarState: Codable, Sendable {
         personalSnapshot = try c.decodeIfPresent(PersonalAccountSnapshot.self, forKey: .personalSnapshot)
         personalResetEvents = try c.decodeIfPresent([PersonalResetEvent].self, forKey: .personalResetEvents) ?? []
         notifiedKeys = try c.decodeIfPresent(Set<String>.self, forKey: .notifiedKeys) ?? []
+        sentExpiryReminderKeys = try c.decodeIfPresent(Set<String>.self, forKey: .sentExpiryReminderKeys) ?? []
         acknowledgedEventIDs = try c.decodeIfPresent(Set<String>.self, forKey: .acknowledgedEventIDs) ?? []
         lastSeenResetID = try c.decodeIfPresent(String.self, forKey: .lastSeenResetID)
         hasCompletedInitialSync = try c.decodeIfPresent(Bool.self, forKey: .hasCompletedInitialSync) ?? false

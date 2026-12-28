@@ -188,6 +188,36 @@ final class RadarController: ObservableObject {
                     changed = true
                 }
 
+                // Evaluate banked reset expiration reminders (read-only, strictly deduplicated)
+                if self.preferences.bankedExpiryRemindersEnabled {
+                    let dueReminders = BankedResetManager.selectDueReminders(
+                        snapshot: nextSnap,
+                        enabledIntervalsMinutes: self.preferences.enabledExpiryReminderIntervals,
+                        alreadySentKeys: self.persisted.sentExpiryReminderKeys,
+                        now: now
+                    )
+                    for candidate in dueReminders {
+                        self.persisted.sentExpiryReminderKeys.insert(candidate.dedupKey)
+                        self.notifications.sendBankedExpiryNotification(candidate: candidate)
+                        if self.preferences.isPhoneNotificationEnabled(.bankedReset) {
+                            let server = self.preferences.ntfyServerURL
+                            let topic = self.preferences.ntfyTopic
+                            let token = self.ntfyBearerToken
+                            Task.detached(priority: .utility) {
+                                _ = await PhoneNotificationSender.send(
+                                    serverURL: server,
+                                    topic: topic,
+                                    bearerToken: token.isEmpty ? nil : token,
+                                    title: candidate.title,
+                                    message: candidate.body,
+                                    clickURL: "https://chatgpt.com/codex/settings/usage"
+                                )
+                            }
+                        }
+                        changed = true
+                    }
+                }
+
                 if changed {
                     self.persisted.personalSnapshot = nextSnap
                     self.persisted.personalResetEvents = self.personalResetEvents
@@ -551,6 +581,9 @@ final class RadarController: ObservableObject {
     private func trimPersistedKeys() {
         if persisted.notifiedKeys.count > Self.maxStoredKeys {
             persisted.notifiedKeys = Set(persisted.notifiedKeys.prefix(Self.maxStoredKeys))
+        }
+        if persisted.sentExpiryReminderKeys.count > Self.maxStoredKeys {
+            persisted.sentExpiryReminderKeys = Set(persisted.sentExpiryReminderKeys.prefix(Self.maxStoredKeys))
         }
         if persisted.acknowledgedEventIDs.count > Self.maxStoredKeys {
             persisted.acknowledgedEventIDs = Set(persisted.acknowledgedEventIDs.prefix(Self.maxStoredKeys))

@@ -130,6 +130,27 @@ struct SettingsView: View {
                         Toggle("Notify on verified personal resets", isOn: binding(\.personalResetNotificationsEnabled))
                             .font(.caption)
 
+                        Toggle("Banked reset expiration reminders", isOn: binding(\.bankedExpiryRemindersEnabled))
+                            .font(.caption)
+
+                        if controller.preferences.bankedExpiryRemindersEnabled {
+                            HStack(spacing: 8) {
+                                ForEach(ExpiryReminderInterval.allCases) { interval in
+                                    let isOn = controller.preferences.enabledExpiryReminderIntervals.contains(interval.rawValue)
+                                    Button(interval.shortLabel) {
+                                        if isOn {
+                                            controller.preferences.enabledExpiryReminderIntervals.remove(interval.rawValue)
+                                        } else {
+                                            controller.preferences.enabledExpiryReminderIntervals.insert(interval.rawValue)
+                                        }
+                                    }
+                                    .controlSize(.mini)
+                                    .tint(isOn ? .orange : .secondary)
+                                }
+                            }
+                            .padding(.leading, 8)
+                        }
+
                         HStack(spacing: 8) {
                             Button(controller.isRefreshingPersonal ? "Checking…" : "Reconnect / Refresh") {
                                 controller.refreshPersonalAccount(force: true)

@@ -73,6 +73,23 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
         center.add(request, withCompletionHandler: nil)
     }
 
+    func sendBankedExpiryNotification(candidate: BankedExpiryReminderCandidate) {
+        guard let center else { return }
+        let content = UNMutableNotificationContent()
+        content.title = candidate.title
+        content.body = candidate.body
+        content.sound = .default
+        content.categoryIdentifier = Self.categoryID
+        content.userInfo = ["sourceURL": "https://chatgpt.com/codex/settings/usage"]
+
+        let request = UNNotificationRequest(
+            identifier: "resetrelay-\(candidate.dedupKey)",
+            content: content,
+            trigger: nil
+        )
+        center.add(request, withCompletionHandler: nil)
+    }
+
     func sendPersonalResetNotification(event: PersonalResetEvent) {
         guard let center else { return }
         let content = UNMutableNotificationContent()
