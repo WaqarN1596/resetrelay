@@ -735,6 +735,11 @@ public struct UserPreferences: Codable, Equatable, Sendable {
     public var ntfyServerURL: String = "https://ntfy.sh"
     public var ntfyTopic: String = ""
     public var phoneNotificationCategories: Set<NotificationCategory> = Set(NotificationCategory.allCases)
+    public var personalIntegrationEnabled: Bool = false
+    public var codexExecutablePath: String = ""
+    public var personalUsageCollapsed: Bool = false
+    public var personalResetNotificationsEnabled: Bool = true
+    public var personalPollIntervalSeconds: TimeInterval = 600
 
     public init() {}
 
@@ -756,6 +761,11 @@ public struct UserPreferences: Codable, Equatable, Sendable {
         ntfyServerURL = try c.decodeIfPresent(String.self, forKey: .ntfyServerURL) ?? "https://ntfy.sh"
         ntfyTopic = try c.decodeIfPresent(String.self, forKey: .ntfyTopic) ?? ""
         phoneNotificationCategories = try c.decodeIfPresent(Set<NotificationCategory>.self, forKey: .phoneNotificationCategories) ?? Set(NotificationCategory.allCases)
+        personalIntegrationEnabled = try c.decodeIfPresent(Bool.self, forKey: .personalIntegrationEnabled) ?? false
+        codexExecutablePath = try c.decodeIfPresent(String.self, forKey: .codexExecutablePath) ?? ""
+        personalUsageCollapsed = try c.decodeIfPresent(Bool.self, forKey: .personalUsageCollapsed) ?? false
+        personalResetNotificationsEnabled = try c.decodeIfPresent(Bool.self, forKey: .personalResetNotificationsEnabled) ?? true
+        personalPollIntervalSeconds = try c.decodeIfPresent(TimeInterval.self, forKey: .personalPollIntervalSeconds) ?? 600
     }
 
     public func isProviderEnabled(_ id: ProviderID) -> Bool {

@@ -2,6 +2,15 @@
 
 All notable changes to ResetRelay will be documented in this file.
 
+## [0.2.0] — Unreleased (`feature/personal-codex-integration`)
+
+### Added
+- Optional, strictly read-only local Codex CLI (`codex app-server`) integration using `account/read` and `account/rateLimits/read`.
+- Short-lived, on-demand `CodexCLIClient` with automatic executable discovery, custom path override, strict timeouts, and immediate child-process reaping (zero persistent background subprocesses).
+- `PersonalAccountSnapshot`, `AccountRateLimitWindow`, `BankedResetCredit`, `PersonalResetEvent`, and `PersonalResetDetector` to distinguish scheduled window refills, unexpected quota refreshes, correlated global resets, banked credit drops, account switches, and plan changes.
+- Compact, collapsible **YOUR CODEX USAGE** popover section (hidden when disabled; never displays raw email addresses) and **Personal Codex Integration** Settings controls with clear local data action.
+- 9 new unit tests covering `account/read`, `account/rateLimits/read`, partial/malformed JSON, CLI discovery, reset classification, account switching, plan changes, and backward-compatible preferences (`35/35` total tests passing).
+
 ## [0.1.0] — 2026-12-28
 
 ### Added

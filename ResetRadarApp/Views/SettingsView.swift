@@ -92,7 +92,66 @@ struct SettingsView: View {
 
                 Divider()
 
-                // 4. Phone Notifications (Optional, via ntfy)
+                // 4. Personal Codex Integration (Optional, read-only)
+                groupSection("Personal Codex Integration") {
+                    Toggle("Enable local Codex CLI monitoring", isOn: binding(\.personalIntegrationEnabled))
+                        .font(.caption)
+
+                    if controller.preferences.personalIntegrationEnabled {
+                        let p = controller.personalSnapshot
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack {
+                                Text("Status:")
+                                    .foregroundColor(.secondary)
+                                Text(p.connectionState.displayName)
+                                    .foregroundColor(p.connectionState == .connected ? .green : .orange)
+                                Spacer()
+                                if let plan = p.planType {
+                                    Text(plan.capitalized)
+                                        .foregroundColor(.secondary)
+                                }
+                            }
+                            if let ver = p.cliVersion {
+                                Text("CLI: \(ver)")
+                                    .foregroundColor(.secondary)
+                            }
+                            if let err = p.errorMessage {
+                                Text(err)
+                                    .foregroundColor(.red)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                        .font(.caption2)
+
+                        TextField("Custom codex path (optional, blank = auto)", text: binding(\.codexExecutablePath))
+                            .textFieldStyle(.roundedBorder)
+                            .font(.caption)
+
+                        Toggle("Notify on verified personal resets", isOn: binding(\.personalResetNotificationsEnabled))
+                            .font(.caption)
+
+                        HStack(spacing: 8) {
+                            Button(controller.isRefreshingPersonal ? "Checking…" : "Reconnect / Refresh") {
+                                controller.refreshPersonalAccount(force: true)
+                            }
+                            .controlSize(.small)
+                            .disabled(controller.isRefreshingPersonal)
+
+                            Button("Clear Local Data") {
+                                controller.clearPersonalAccountData()
+                            }
+                            .controlSize(.small)
+                        }
+
+                        Text("Read-only via local `codex app-server`. Never reads browser cookies, extracts tokens, or sends account data to public providers.")
+                            .font(.caption2)
+                            .foregroundColor(.secondary)
+                    }
+                }
+
+                Divider()
+
+                // 5. Phone Notifications (Optional, via ntfy)
                 groupSection("Phone Notifications (ntfy)") {
                     Toggle("Send alerts to iPhone via ntfy", isOn: binding(\.phoneNotificationsEnabled))
                         .font(.caption)

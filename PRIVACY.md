@@ -20,4 +20,8 @@ If you **explicitly enable** optional iPhone notifications via `ntfy`, ResetRela
 - **Cached events & notification ledger**: Stored locally as JSON at `~/Library/Application Support/ResetRadar/radar_state.json`.
 
 ## Accounts & Credentials
-In V0.1, ResetRelay does **not** access your OpenAI/ChatGPT account, browser cookies, or local Codex CLI credentials. Any future personal account integration (V0.2+) will remain strictly optional and use the local Codex CLI without extracting tokens or cookies.
+Personal Codex integration (V0.2+) is **optional and disabled by default**. When enabled, ResetRelay runs short-lived read-only `codex app-server` queries (`account/read`, `account/rateLimits/read`) using your existing local Codex CLI authentication.
+- ResetRelay does **not** extract authentication tokens, read `~/.codex/auth.json`, or inspect browser cookies.
+- Account identities are hashed with SHA-256 in memory; raw email addresses are neither displayed in the main popover nor stored in the local cache.
+- Personal account data is **never** sent to public reset-tracking providers.
+- You can disable integration or clear cached personal data at any time from **Settings → Personal Codex Integration**.

@@ -73,6 +73,22 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
         center.add(request, withCompletionHandler: nil)
     }
 
+    func sendPersonalResetNotification(event: PersonalResetEvent) {
+        guard let center else { return }
+        let content = UNMutableNotificationContent()
+        content.title = "ResetRelay — \(event.classification.displayName)"
+        content.body = event.summary
+        content.sound = .default
+        content.categoryIdentifier = Self.categoryID
+
+        let request = UNNotificationRequest(
+            identifier: "resetrelay-personal-\(event.id)",
+            content: content,
+            trigger: nil
+        )
+        center.add(request, withCompletionHandler: nil)
+    }
+
     func notificationContent(for state: ResetState, snapshot: ResetSnapshot, isSimulated: Bool = false) -> (title: String, body: String) {
         let prefix = isSimulated ? "[Simulated] " : ""
         switch state {

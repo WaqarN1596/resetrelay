@@ -116,6 +116,11 @@ struct PopoverView: View {
                     Divider()
                     lastResetSection(last)
                 }
+
+                if controller.preferences.personalIntegrationEnabled {
+                    Divider()
+                    personalUsageSection
+                }
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
@@ -479,6 +484,88 @@ struct PopoverView: View {
                 .font(.caption2)
                 .foregroundColor(.secondary)
                 .padding(.top, 3)
+            }
+        }
+    }
+
+    // MARK: - Optional Personal Codex Usage Section
+
+    private var personalUsageSection: some View {
+        let p = controller.personalSnapshot
+        let collapsed = controller.preferences.personalUsageCollapsed
+
+        return VStack(alignment: .leading, spacing: 5) {
+            Button {
+                controller.preferences.personalUsageCollapsed.toggle()
+            } label: {
+                HStack(spacing: 5) {
+                    Text("Your Codex Usage")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundColor(.secondary)
+                        .textCase(.uppercase)
+
+                    Circle()
+                        .fill(p.connectionState == .connected ? Color.green : (p.connectionState == .connecting ? Color.orange : Color.secondary))
+                        .frame(width: 5.5, height: 5.5)
+
+                    Spacer()
+
+                    if p.connectionState == .connected, let plan = p.planType {
+                        Text(plan.capitalized)
+                            .font(.caption2)
+                            .foregroundColor(.secondary)
+                    }
+
+                    Image(systemName: collapsed ? "chevron.right" : "chevron.down")
+                        .font(.system(size: 8.5, weight: .semibold))
+                        .foregroundColor(.secondary)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Toggle Your Codex Usage section")
+
+            if !collapsed {
+                if p.connectionState == .connected {
+                    if p.windows.isEmpty {
+                        Text("No rate-limit windows reported.")
+                            .font(.caption2)
+                            .foregroundColor(.secondary)
+                    } else {
+                        ForEach(p.windows) { w in
+                            VStack(alignment: .leading, spacing: 2) {
+                                HStack {
+                                    Text(w.label)
+                                        .font(.caption2.weight(.medium))
+                                    Spacer()
+                                    Text("\(w.remainingPercent)% left")
+                                        .font(.caption2)
+                                        .monospacedDigit()
+                                        .foregroundColor(w.remainingPercent <= 15 ? .red : (w.remainingPercent <= 30 ? .orange : .secondary))
+                                    if let resetsAt = w.resetsAt, resetsAt > Date() {
+                                        Text("· \(DateParsing.relativeString(from: resetsAt))")
+                                            .font(.caption2)
+                                            .foregroundColor(.secondary)
+                                    }
+                                }
+                                ProgressView(value: Double(w.remainingPercent), total: 100)
+                                    .tint(w.remainingPercent <= 15 ? .red : (w.remainingPercent <= 30 ? .orange : .accentColor))
+                            }
+                        }
+                    }
+
+                    if let latestPersonal = controller.personalResetEvents.first {
+                        Text("Last check: \(latestPersonal.classification.displayName)")
+                            .font(.caption2)
+                            .foregroundColor(.secondary)
+                            .lineLimit(1)
+                    }
+                } else {
+                    Text(p.errorMessage ?? p.connectionState.displayName)
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
         }
     }
