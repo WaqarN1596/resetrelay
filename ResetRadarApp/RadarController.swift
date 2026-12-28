@@ -28,8 +28,13 @@ final class RadarController: ObservableObject {
                 } else {
                     personalTask?.cancel()
                     personalTask = nil
+                    redemptionDeadlineTimer?.invalidate()
+                    redemptionDeadlineTimer = nil
                     personalSnapshot = PersonalAccountSnapshot(connectionState: .disabled)
                 }
+            }
+            if oldValue.autoRedemptionLeadTimeMinutes != preferences.autoRedemptionLeadTimeMinutes {
+                scheduleRedemptionDeadlineTimer(for: personalSnapshot)
             }
             if !isSimulating && oldValue.idlePollIntervalSeconds != preferences.idlePollIntervalSeconds {
                 rescheduleTimer()
@@ -61,6 +66,7 @@ final class RadarController: ObservableObject {
     private var lastFullHistoryFetchAt: Date?
     private var lastPersonalFetchAt: Date?
     private var pollTimer: Timer?
+    private var redemptionDeadlineTimer: Timer?
     private var activeTask: Task<Void, Never>?
     private var personalTask: Task<Void, Never>?
 
@@ -117,6 +123,8 @@ final class RadarController: ObservableObject {
     func stop() {
         pollTimer?.invalidate()
         pollTimer = nil
+        redemptionDeadlineTimer?.invalidate()
+        redemptionDeadlineTimer = nil
         activeTask?.cancel()
         personalTask?.cancel()
     }
@@ -231,6 +239,10 @@ final class RadarController: ObservableObject {
                     self.store.save(self.persisted)
                 }
 
+                // Schedule a one-shot deadline timer independent of ordinary polling intervals
+                // so short lead times (such as 5 minutes) are never missed.
+                self.scheduleRedemptionDeadlineTimer(for: nextSnap)
+
                 // Evaluate optional, explicitly authorized automatic banked reset redemption.
                 Task { @MainActor in
                     await self.evaluateAutoRedemptionIfNeeded(firstSnapshot: prevSnap, latestSnapshot: nextSnap)
@@ -247,13 +259,55 @@ final class RadarController: ObservableObject {
             }
             preferences.autoRedemptionAuthorizedAccountKey = key
             preferences.autoRedemptionEnabled = true
+            scheduleRedemptionDeadlineTimer(for: personalSnapshot)
         } else {
             preferences.autoRedemptionEnabled = false
+            redemptionDeadlineTimer?.invalidate()
+            redemptionDeadlineTimer = nil
         }
     }
 
     func cancelAutoRedemption(for creditID: String) {
         preferences.canceledRedemptionCreditIDs.insert(creditID)
+        scheduleRedemptionDeadlineTimer(for: personalSnapshot)
+    }
+
+    private func scheduleRedemptionDeadlineTimer(for snapshot: PersonalAccountSnapshot) {
+        redemptionDeadlineTimer?.invalidate()
+        redemptionDeadlineTimer = nil
+
+        guard preferences.personalIntegrationEnabled,
+              preferences.autoRedemptionEnabled,
+              snapshot.connectionState == .connected,
+              snapshot.accountKey == preferences.autoRedemptionAuthorizedAccountKey else {
+            return
+        }
+
+        let now = Date()
+        let summary = BankedResetManager.summarize(snapshot: snapshot, now: now)
+        let eligible = summary.credits.first { item in
+            item.lifecycleState == .available &&
+            item.credit.resetType == "codexRateLimits" &&
+            !preferences.canceledRedemptionCreditIDs.contains(item.credit.id) &&
+            item.credit.expiresAt != nil
+        }
+        guard let target = eligible, let expiresAt = target.credit.expiresAt else { return }
+
+        let triggerAt = AutoRedemptionEngine.scheduledRedemptionTime(
+            expiresAt: expiresAt,
+            leadTimeMinutes: preferences.autoRedemptionLeadTimeMinutes
+        )
+        let delay = max(1.0, triggerAt.timeIntervalSince(now))
+        guard delay <= 7 * 86400 else { return } // re-evaluated naturally on future polls
+
+        let timer = Timer(timeInterval: delay, repeats: false) { [weak self] _ in
+            Task { @MainActor in
+                self?.refreshPersonalAccount(force: true)
+            }
+        }
+        timer.tolerance = min(5.0, delay * 0.05)
+        RunLoop.main.add(timer, forMode: .common)
+        redemptionDeadlineTimer = timer
     }
 
     private func evaluateAutoRedemptionIfNeeded(
@@ -285,6 +339,7 @@ final class RadarController: ObservableObject {
             await client.fetchPersonalSnapshot(customExecutablePath: customPath, now: Date())
         }.value
 
+        // Re-check authorization, cancellation, and two-snapshot agreement immediately before write
         let finalCheck = AutoRedemptionEngine.evaluateEligibility(
             firstSnapshot: latestSnapshot,
             confirmationSnapshot: confirmSnap,
@@ -293,14 +348,20 @@ final class RadarController: ObservableObject {
             now: Date()
         )
         guard case let .eligible(credit, idempotencyKey, _) = finalCheck,
-              let accountKey = confirmSnap.accountKey else { return }
+              let accountKey = confirmSnap.accountKey,
+              preferences.personalIntegrationEnabled,
+              preferences.autoRedemptionEnabled,
+              preferences.autoRedemptionAuthorizedAccountKey == accountKey,
+              !preferences.canceledRedemptionCreditIDs.contains(credit.credit.id),
+              let exp = credit.credit.expiresAt,
+              Date() < exp else { return }
 
         // Persist durable pending ledger entry BEFORE sending the RPC write
         var record = AutoRedemptionRecord(
             idempotencyKey: idempotencyKey,
             creditID: credit.credit.id,
             accountKey: accountKey,
-            expiresAt: credit.credit.expiresAt ?? Date(),
+            expiresAt: exp,
             resetType: credit.credit.resetType,
             status: .pending,
             attemptedAt: Date(),
@@ -334,6 +395,9 @@ final class RadarController: ObservableObject {
         personalSnapshot = postSnap
         persisted.personalSnapshot = postSnap
         store.save(persisted)
+
+        // Schedule next deadline if additional eligible credits remain (sequential processing)
+        scheduleRedemptionDeadlineTimer(for: postSnap)
     }
 
     private func upsertLedgerRecord(_ record: AutoRedemptionRecord) {
@@ -352,9 +416,15 @@ final class RadarController: ObservableObject {
     func clearPersonalAccountData() {
         personalTask?.cancel()
         personalTask = nil
+        redemptionDeadlineTimer?.invalidate()
+        redemptionDeadlineTimer = nil
         personalResetEvents = []
         persisted.personalSnapshot = nil
         persisted.personalResetEvents = []
+        // Revoke auto-redemption authorization, but PRESERVE redemptionLedger &
+        // canceledRedemptionCreditIDs so clearing cached data can never cause a duplicate redemption.
+        preferences.autoRedemptionEnabled = false
+        preferences.autoRedemptionAuthorizedAccountKey = nil
         lastPersonalFetchAt = nil
         personalSnapshot = preferences.personalIntegrationEnabled
             ? PersonalAccountSnapshot(connectionState: .connecting)

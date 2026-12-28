@@ -229,6 +229,27 @@ public struct CodexCLIClient: PersonalCodexFetching, AutoRedemptionExecuting, Se
 
     // MARK: - Short-lived stdio JSON-RPC session (strictly read-only)
 
+    /// Redacts email-like strings and common token formats from subprocess diagnostics
+    /// before displaying them in the UI or storing error strings.
+    public static func sanitizeDiagnostic(_ raw: String?, maxLength: Int = 240) -> String {
+        var cleaned = TextSanitizer.clean(raw, maxLength: maxLength * 2)
+        guard !cleaned.isEmpty else { return "" }
+
+        let patterns: [(String, String)] = [
+            (#"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}"#, "[redacted-email]"),
+            (#"(?i)bearer\s+[A-Za-z0-9._\-]+"#, "Bearer [redacted]"),
+            (#"\bsk-[A-Za-z0-9_\-]{12,}\b"#, "[redacted-token]"),
+            (#"\beyJ[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+\b"#, "[redacted-jwt]")
+        ]
+        for (pattern, replacement) in patterns {
+            if let regex = try? NSRegularExpression(pattern: pattern) {
+                let range = NSRange(cleaned.startIndex..., in: cleaned)
+                cleaned = regex.stringByReplacingMatches(in: cleaned, range: range, withTemplate: replacement)
+            }
+        }
+        return TextSanitizer.clean(cleaned, maxLength: maxLength)
+    }
+
     private static func runReadOnlySession(executableURL: URL, timeout: TimeInterval) throws -> (Data, Data) {
         let proc = Process()
         proc.executableURL = executableURL
@@ -283,7 +304,7 @@ public struct CodexCLIClient: PersonalCodexFetching, AutoRedemptionExecuting, Se
                 guard let line = reader.readLine(timeout: remaining) else {
                     if !proc.isRunning {
                         let stderrData = stderrPipe.fileHandleForReading.availableData
-                        let stderrSnippet = TextSanitizer.clean(String(data: stderrData, encoding: .utf8), maxLength: 240)
+                        let stderrSnippet = sanitizeDiagnostic(String(data: stderrData, encoding: .utf8), maxLength: 240)
                         if stderrSnippet.lowercased().contains("node: no such file") {
                             throw CodexCLIError.rpcError("Node.js was not found in PATH for the Codex CLI wrapper. Ensure Node.js is installed or set a custom executable path.")
                         }
@@ -442,7 +463,7 @@ public struct CodexCLIClient: PersonalCodexFetching, AutoRedemptionExecuting, Se
                 guard let line = reader.readLine(timeout: remaining) else {
                     if !proc.isRunning {
                         let stderrData = stderrPipe.fileHandleForReading.availableData
-                        let stderrSnippet = TextSanitizer.clean(String(data: stderrData, encoding: .utf8), maxLength: 240)
+                        let stderrSnippet = sanitizeDiagnostic(String(data: stderrData, encoding: .utf8), maxLength: 240)
                         throw CodexCLIError.rpcError(stderrSnippet.isEmpty ? "codex app-server exited (code \(proc.terminationStatus))." : stderrSnippet)
                     }
                     throw CodexCLIError.timeout(method)

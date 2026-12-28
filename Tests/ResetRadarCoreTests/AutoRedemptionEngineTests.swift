@@ -140,6 +140,55 @@ final class AutoRedemptionEngineTests: XCTestCase {
         XCTAssertThrowsError(try CodexCLIClient.parseConsumeOutcome(data: #"{"outcome":"unexpectedNewStatus"}"#.data(using: .utf8)!))
     }
 
+    func testPendingRecordAfterCrashReusesExactSameIdempotencyKey() {
+        let now = Date()
+        let (snap, prefs) = makeFixture(now: now, expiresIn: 4 * 60)
+        let expiresAt = snap.bankedCredits[0].expiresAt!
+        let key = AutoRedemptionEngine.deterministicIdempotencyKey(
+            accountKey: "acct_authorized",
+            creditID: "cred_opaque_1",
+            expiresAt: expiresAt
+        )
+        let pendingAfterCrash = AutoRedemptionRecord(
+            idempotencyKey: key,
+            creditID: "cred_opaque_1",
+            accountKey: "acct_authorized",
+            expiresAt: expiresAt,
+            resetType: "codexRateLimits",
+            status: .pending,
+            attemptedAt: now.addingTimeInterval(-90)
+        )
+        guard case let .eligible(_, reusedKey, _) = AutoRedemptionEngine.evaluateEligibility(
+            firstSnapshot: snap,
+            confirmationSnapshot: snap,
+            preferences: prefs,
+            ledger: [pendingAfterCrash],
+            now: now
+        ) else {
+            return XCTFail("Pending record after crash must reconcile with same deterministic key")
+        }
+        XCTAssertEqual(reusedKey, key)
+    }
+
+    func testDiagnosticSanitizationRedactsEmailAndTokens() {
+        let dirty = "auth failed for alice@example.com with Bearer abcDEF123456 and sk-1234567890abcdef"
+        let clean = CodexCLIClient.sanitizeDiagnostic(dirty)
+        XCTAssertFalse(clean.contains("alice@example.com"))
+        XCTAssertFalse(clean.contains("abcDEF123456"))
+        XCTAssertFalse(clean.contains("sk-1234567890abcdef"))
+        XCTAssertTrue(clean.contains("[redacted-email]"))
+        XCTAssertTrue(clean.contains("Bearer [redacted]"))
+        XCTAssertTrue(clean.contains("[redacted-token]"))
+    }
+
+    func testLeadTimeSchedulingAcrossAllOptions() {
+        let exp = Date(timeIntervalSince1970: 2_000_000_000)
+        for mins in AutoRedemptionEngine.allowedLeadTimesMinutes {
+            let trigger = AutoRedemptionEngine.scheduledRedemptionTime(expiresAt: exp, leadTimeMinutes: mins)
+            XCTAssertEqual(exp.timeIntervalSince(trigger), TimeInterval(mins * 60), accuracy: 0.01)
+        }
+    }
+
     func testAutoRedemptionPreferencesBackwardCompatibility() throws {
         let decoded = try JSONDecoder().decode(UserPreferences.self, from: "{}".data(using: .utf8)!)
         XCTAssertFalse(decoded.autoRedemptionEnabled)

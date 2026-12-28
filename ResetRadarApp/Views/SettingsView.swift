@@ -210,7 +210,7 @@ struct SettingsView: View {
                             .controlSize(.small)
                         }
 
-                        Text("Read-only via local `codex app-server`. Never reads browser cookies, extracts tokens, or sends account data to public providers.")
+                        Text("Account monitoring is read-only via local `codex app-server`. Only explicitly authorized automatic redemption can consume an expiring banked reset credit. Never reads browser cookies, extracts tokens, or sends account data to public providers.")
                             .font(.caption2)
                             .foregroundColor(.secondary)
                     }
