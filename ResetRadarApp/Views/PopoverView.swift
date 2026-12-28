@@ -675,10 +675,43 @@ struct PopoverView: View {
                 .padding(.top, 2)
             }
 
-            if controller.preferences.bankedExpiryRemindersEnabled {
+            if controller.preferences.autoRedemptionEnabled, let urgent = summary.mostUrgentAvailable, let exp = urgent.credit.expiresAt {
+                let isCanceled = controller.preferences.canceledRedemptionCreditIDs.contains(urgent.credit.id)
+                let triggerAt = AutoRedemptionEngine.scheduledRedemptionTime(
+                    expiresAt: exp,
+                    leadTimeMinutes: controller.preferences.autoRedemptionLeadTimeMinutes
+                )
+                HStack(spacing: 6) {
+                    if isCanceled {
+                        Text("Auto-redeem canceled for this credit")
+                            .foregroundColor(.secondary)
+                    } else if triggerAt > Date() {
+                        Text("Auto-redeem: \(DateParsing.localResetTimestampString(triggerAt))")
+                            .foregroundColor(.orange)
+                    } else {
+                        Text("Auto-redeem window active")
+                            .foregroundColor(.orange)
+                    }
+                    Spacer()
+                    if !isCanceled {
+                        Button("Cancel") {
+                            controller.cancelAutoRedemption(for: urgent.credit.id)
+                        }
+                        .font(.system(size: 9.5, weight: .medium))
+                        .buttonStyle(.link)
+                    }
+                }
+                .font(.system(size: 9.5))
+            } else if controller.preferences.bankedExpiryRemindersEnabled {
                 Text("Expiry reminders active")
                     .font(.system(size: 9.5))
                     .foregroundColor(.secondary.opacity(0.85))
+            }
+
+            if let lastRecord = controller.redemptionLedger.first {
+                Text("Last auto-redeem: \(lastRecord.status.rawValue.capitalized)")
+                    .font(.system(size: 9.5))
+                    .foregroundColor(.secondary)
             }
         }
     }

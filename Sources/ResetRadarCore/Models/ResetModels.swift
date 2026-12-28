@@ -743,6 +743,11 @@ public struct UserPreferences: Codable, Equatable, Sendable {
     public var bankedResetsExpanded: Bool = false
     public var bankedExpiryRemindersEnabled: Bool = true
     public var enabledExpiryReminderIntervals: Set<Int> = [1440, 360, 60, 15]
+    public var autoRedemptionEnabled: Bool = false
+    public var autoRedemptionLeadTimeMinutes: Int = 15
+    public var autoRedemptionAuthorizedAccountKey: String? = nil
+    public var autoRedemptionNotificationsEnabled: Bool = true
+    public var canceledRedemptionCreditIDs: Set<String> = []
 
     public init() {}
 
@@ -772,6 +777,11 @@ public struct UserPreferences: Codable, Equatable, Sendable {
         bankedResetsExpanded = try c.decodeIfPresent(Bool.self, forKey: .bankedResetsExpanded) ?? false
         bankedExpiryRemindersEnabled = try c.decodeIfPresent(Bool.self, forKey: .bankedExpiryRemindersEnabled) ?? true
         enabledExpiryReminderIntervals = try c.decodeIfPresent(Set<Int>.self, forKey: .enabledExpiryReminderIntervals) ?? [1440, 360, 60, 15]
+        autoRedemptionEnabled = try c.decodeIfPresent(Bool.self, forKey: .autoRedemptionEnabled) ?? false
+        autoRedemptionLeadTimeMinutes = try c.decodeIfPresent(Int.self, forKey: .autoRedemptionLeadTimeMinutes) ?? 15
+        autoRedemptionAuthorizedAccountKey = try c.decodeIfPresent(String.self, forKey: .autoRedemptionAuthorizedAccountKey)
+        autoRedemptionNotificationsEnabled = try c.decodeIfPresent(Bool.self, forKey: .autoRedemptionNotificationsEnabled) ?? true
+        canceledRedemptionCreditIDs = try c.decodeIfPresent(Set<String>.self, forKey: .canceledRedemptionCreditIDs) ?? []
     }
 
     public func isProviderEnabled(_ id: ProviderID) -> Bool {
