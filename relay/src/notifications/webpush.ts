@@ -20,8 +20,15 @@ export interface VapidConfig {
   subject: string;    // e.g. mailto:admin@example.com
 }
 
+/**
+ * Standards-compliant default VAPID contact URI (RFC 8292 Section 2.1).
+ * Uses a real routable HTTPS URL instead of a reserved `.invalid` domain so strict
+ * push gateways (such as Apple's web.push.apple.com) accept generated JWTs.
+ */
+export const DEFAULT_VAPID_SUBJECT = "https://github.com/WaqarN1596/resetrelay";
+
 /** Generates a fresh, cryptographically random P-256 VAPID keypair via native Web Crypto. */
-export async function generateVapidKeyPair(subject = "mailto:admin@resetrelay.invalid"): Promise<VapidConfig> {
+export async function generateVapidKeyPair(subject = DEFAULT_VAPID_SUBJECT): Promise<VapidConfig> {
   const pair = (await crypto.subtle.generateKey(
     { name: "ECDSA", namedCurve: "P-256" },
     true,

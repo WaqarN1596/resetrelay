@@ -64,10 +64,19 @@ npm test
 | Pre-populating the `deploy` script (`wrangler d1 migrations apply DB --remote && wrangler deploy`) | **Automatic** |
 | Configuring the 1-minute Cron Trigger & `workers.dev` HTTPS URL | **Automatic** |
 | Signing in to Cloudflare (free plan) and authorizing GitHub repo creation | **You (in browser)** |
-| Entering a unique random `OWNER_TOKEN` (16+ chars) when prompted | **You (in browser)** |
+| Entering a unique random `OWNER_TOKEN` (16+ chars, generated in ResetRelay Mac) | **You (in browser)** |
 | Generating unique P-256 VAPID Web Push keys | **Automatic** on first authenticated **Connect Relay** (`POST /api/v1/admin/initialize`) |
 
-> **No unauthenticated claiming:** You must supply your own unique `OWNER_TOKEN` at deployment time. Leaving `VAPID_*` blank lets your Worker generate a unique keypair via Web Crypto and store it in your private D1 database (`meta.vapid_keypair`). Private keys are never returned by any HTTP endpoint or logged. You can still supply explicit `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` Worker secrets if you prefer.
+> **Only `OWNER_TOKEN` is prompted during deployment:** Cloudflare treats every key listed in `.env.example` as a required prompt, so optional `VAPID_*` and `NTFY_*` overrides are intentionally omitted from `.env.example`. When you connect ResetRelay Mac, your Worker generates a unique P-256 VAPID keypair via Web Crypto and stores it in your D1 database (`meta.vapid_keypair`). Private keys are never returned by any HTTP endpoint or logged.
+
+### Advanced Manual Configuration (Optional Secrets)
+If you prefer managing Web Push keys or public `ntfy` fallback manually, add these optional secrets later in **Cloudflare Dashboard → Worker → Settings → Variables & Secrets** (or via `npx wrangler secret put <NAME>`):
+- `VAPID_PUBLIC_KEY` — Base64url uncompressed 65-byte P-256 public key (overrides D1 auto-generated key).
+- `VAPID_PRIVATE_KEY` — Base64url 32-byte P-256 private scalar `d`.
+- `VAPID_SUBJECT` — RFC 8292 contact URI (`mailto:you@domain.com` or `https://your-site.example`). Defaults to `https://github.com/WaqarN1596/resetrelay` (never uses `.invalid`).
+- `NTFY_SERVER_URL` — Optional HTTPS `ntfy` server URL (disabled unless both URL and topic are set).
+- `NTFY_TOPIC` — Optional `ntfy` topic for public relay alerts.
+- `NTFY_BEARER_TOKEN` — Optional Bearer token for authenticated `ntfy` servers.
 
 ### Updating Your Deployment (Preserving Data)
 Cloudflare's Deploy to Cloudflare clones a **copy** of `relay/` into your own GitHub account — it does **not** automatically pull future upstream ResetRelay changes. To update while preserving D1 data, secrets, paired devices, and subscriptions:

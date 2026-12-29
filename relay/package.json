@@ -15,6 +15,13 @@
     "migrate:local": "wrangler d1 migrations apply DB --local",
     "migrate:remote": "wrangler d1 migrations apply DB --remote"
   },
+  "cloudflare": {
+    "bindings": {
+      "OWNER_TOKEN": {
+        "description": "Random unique secret (16+ characters). Copy the generated Owner Token from ResetRelay Mac onboarding (Always-On Mobile Alerts), or run `openssl rand -base64 32`."
+      }
+    }
+  },
   "devDependencies": {
     "@cloudflare/workers-types": "^4.20250617.0",
     "@types/node": "^22.20.8",
