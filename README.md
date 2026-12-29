@@ -73,9 +73,10 @@ Local builds are ad-hoc signed (`Sign to Run Locally`). Before publishing binari
 - **V0.4 (Completed)**: Opt-in automatic banked reset redemption with 8 safety gates, one-shot deadline timer, two-snapshot confirmation, and durable idempotency ledger (`v0.4.0`).
 - **V0.5 (Completed)**: Cross-platform notification architecture research.
 - **V0.6-A (Completed)**: Simplified `ntfy` personal phone notifications with native QR-code setup and advance-scheduled banked expiry reminders (`v0.6.0-a`).
-- **V0.6-B (Branch `feature/self-hosted-cloudflare-relay`)**: Optional self-hosted Cloudflare Worker relay under `relay/` (public reset monitoring, D1 storage, native Web Push VAPID + RFC 8291, optional HTTPS `ntfy`, owner/device pairing primitives). No maintainer-hosted cloud resources are deployed.
-- **V0.6-C/D (Planned)**: Mobile PWA UI, one-click Deploy to Cloudflare, and Mac relay integration. See [ROADMAP.md](ROADMAP.md).
-- **V0.7–V1.0 (Planned)**: Onboarding, polish, validation, signing/notarization, and public release.
+- **V0.6-B (Completed)**: Optional self-hosted Cloudflare Worker relay under `relay/` (public reset monitoring, D1 storage, RFC 8291-verified Web Push, optional HTTPS `ntfy`, independent per-destination/channel retry dedup, atomic pairing, CSP/security headers — `v0.6.0-b`).
+- **V0.6-C (Branch `feature/mobile-pwa`)**: Zero-dependency Mobile PWA (`Overview`, `History`, `Alerts`) served alongside the Worker via static assets (`relay/public/`), with offline snapshot caching, Home Screen install guidance, Web Push subscription management, and light/dark system appearance.
+- **V0.6-D (Planned)**: One-click Deploy to Cloudflare, QR pairing wizard, and Mac relay integration. See [ROADMAP.md](ROADMAP.md).
+- **V0.7–V1.0 (Planned)**: Onboarding, polish (including quiet hours), validation, signing/notarization, and public release.
 
 ## Known Limitations
 

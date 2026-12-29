@@ -12,7 +12,7 @@ If you choose to deploy `relay/` under **your own Cloudflare account**:
 - Stored in **your own** Cloudflare D1 database: public reset forecasts/events, provider cache metadata (`ETag`, hashes, timestamps), notification preferences, hashed device/pairing tokens, delivery deduplication keys, and Web Push subscription endpoints/encryption keys (removed when a device is revoked or returns `404`/`410`).
 - If you additionally enable optional `ntfy` on the relay, your relay sends public alert text and optional source links to your configured HTTPS `ntfy` server.
 - **Never sent to or stored in the relay:** Codex credentials, session tokens, browser cookies, email addresses, personal usage limits, banked reset IDs, or auto-redemption authorization.
-- Worker observability logging is disabled by default (`"observability": { "enabled": false }`).
+- **Optional Mobile PWA (`relay/public/`, V0.6-C):** Served directly from your own Cloudflare Worker origin with zero external fonts, analytics, or third-party scripts. The Service Worker caches static assets and **only** public `GET /api/v1/snapshot` and `GET /api/v1/events` responses for offline viewing. Auth/pairing/preference/subscription endpoints are **never** cached by the Service Worker. Pairing/owner tokens are stored only in your browser's `localStorage` on explicit action and cleared on Disconnect.
 
 ## Outgoing Network Requests
 ResetRelay sends read-only HTTP `GET` requests (with an identifying `User-Agent`) to the public data providers you keep enabled in Settings:
