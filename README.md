@@ -26,14 +26,25 @@
 
 ## Screenshots
 
+### macOS Menu Bar App
 <p align="center">
-  <img src="relay/docs/screenshots/overview-dark.png" alt="ResetRelay Mobile PWA Overview (Dark)" width="220" />
+  <img src="docs/screenshots/macos-popover-dark.png" alt="ResetRelay macOS Popover (Dark)" width="250" />
   &nbsp;&nbsp;
-  <img src="relay/docs/screenshots/overview-light.png" alt="ResetRelay Mobile PWA Overview (Light)" width="220" />
+  <img src="docs/screenshots/macos-popover-light.png" alt="ResetRelay macOS Popover (Light)" width="250" />
   &nbsp;&nbsp;
-  <img src="relay/docs/screenshots/history-dark.png" alt="ResetRelay Mobile PWA History" width="220" />
+  <img src="docs/screenshots/macos-usage-banked-dark.png" alt="ResetRelay macOS Personal Usage and Banked Resets (Demo Data)" width="250" />
+</p>
+<p align="center"><sub>Native SwiftUI macOS popover rendered offscreen: public status (dark &amp; light) and optional Personal Codex Usage + Banked Resets using sanitized <strong>demonstration data</strong>.</sub></p>
+
+### Self-Hosted Mobile PWA
+<p align="center">
+  <img src="relay/docs/screenshots/overview-dark.png" alt="ResetRelay Mobile PWA Overview (Dark)" width="205" />
   &nbsp;&nbsp;
-  <img src="relay/docs/screenshots/alerts-dark.png" alt="ResetRelay Mobile PWA Alerts" width="220" />
+  <img src="relay/docs/screenshots/overview-light.png" alt="ResetRelay Mobile PWA Overview (Light)" width="205" />
+  &nbsp;&nbsp;
+  <img src="relay/docs/screenshots/history-dark.png" alt="ResetRelay Mobile PWA History" width="205" />
+  &nbsp;&nbsp;
+  <img src="relay/docs/screenshots/alerts-dark.png" alt="ResetRelay Mobile PWA Alerts" width="205" />
 </p>
 <p align="center"><sub>Mobile PWA rendered locally (dark/light Overview, History, and Alerts). All sample data is public tracker output or clearly labeled demo data.</sub></p>
 

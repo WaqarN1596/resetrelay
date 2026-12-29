@@ -352,4 +352,58 @@ final class RelayClientTests: XCTestCase {
         let url = RelayClient.deployToCloudflareURL.absoluteString
         XCTAssertEqual(url, "https://deploy.workers.cloudflare.com/?url=https://github.com/WaqarN1596/resetrelay/tree/main/relay")
     }
+
+    func testRedirectBlockedSoCredentialsCannotLeakToAnotherHost() async {
+        let transport = MockRelayTransport { req in
+            switch req.url.path {
+            case "/api/v1/capabilities":
+                return self.json([
+                    "relayId": "resetrelay-relay",
+                    "apiVersion": "v1",
+                    "relayVersion": "0.7.0-a",
+                    "webPushEnabled": false,
+                    "ntfyConfigured": false,
+                    "categories": ["resetConfirmed"]
+                ])
+            case "/api/v1/health":
+                return self.json(["status": "ok", "relayVersion": "0.7.0-a"])
+            case "/api/v1/admin/initialize":
+                return RelayHTTPResponse(statusCode: 302, data: Data(), headers: ["Location": "https://evil.example/steal"])
+            default:
+                return self.json([:], status: 404)
+            }
+        }
+        let client = RelayClient(transport: transport)
+        do {
+            _ = try await client.verifyAndInitialize(rawURL: "https://relay.example.workers.dev", ownerToken: "owner-secret-token-123456")
+            XCTFail("Expected unexpectedRedirect")
+        } catch let err as RelayConnectionError {
+            XCTAssertEqual(err, .unexpectedRedirect(302))
+        } catch {
+            XCTFail("Unexpected error: \(error)")
+        }
+    }
+
+    func testPublicNtfySuppressionRequiresReachableAndConfiguredRelay() {
+        XCTAssertFalse(RelayAlertPolicy.shouldSuppressLocalPublicNtfy(
+            relayEnabled: false, relayHandlesPublicNtfy: true, relayReachable: true,
+            relayNtfyConfigured: true, relayWebPushEnabled: true
+        ))
+        XCTAssertFalse(RelayAlertPolicy.shouldSuppressLocalPublicNtfy(
+            relayEnabled: true, relayHandlesPublicNtfy: true, relayReachable: false,
+            relayNtfyConfigured: true, relayWebPushEnabled: true
+        ))
+        XCTAssertFalse(RelayAlertPolicy.shouldSuppressLocalPublicNtfy(
+            relayEnabled: true, relayHandlesPublicNtfy: true, relayReachable: true,
+            relayNtfyConfigured: false, relayWebPushEnabled: false
+        ))
+        XCTAssertTrue(RelayAlertPolicy.shouldSuppressLocalPublicNtfy(
+            relayEnabled: true, relayHandlesPublicNtfy: true, relayReachable: true,
+            relayNtfyConfigured: true, relayWebPushEnabled: false
+        ))
+        XCTAssertTrue(RelayAlertPolicy.shouldSuppressLocalPublicNtfy(
+            relayEnabled: true, relayHandlesPublicNtfy: true, relayReachable: true,
+            relayNtfyConfigured: false, relayWebPushEnabled: true
+        ))
+    }
 }

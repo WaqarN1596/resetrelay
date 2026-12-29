@@ -357,3 +357,16 @@ export async function getStoredVapidKeys(db: D1Database): Promise<StoredVapidKey
 export async function saveStoredVapidKeys(db: D1Database, keys: StoredVapidKeys): Promise<void> {
   await setMeta(db, "vapid_keypair", JSON.stringify(keys), keys.generatedAt);
 }
+
+/**
+ * Atomically inserts a generated VAPID keypair only if none is currently stored.
+ * Returns true if this caller won the race and inserted, or false if another
+ * concurrent initializer already wrote one.
+ */
+export async function saveStoredVapidKeysIfAbsent(db: D1Database, keys: StoredVapidKeys): Promise<boolean> {
+  const res = await db
+    .prepare("INSERT OR IGNORE INTO meta (key, value, updated_at) VALUES (?, ?, ?)")
+    .bind("vapid_keypair", JSON.stringify(keys), keys.generatedAt)
+    .run();
+  return (res.meta?.changes ?? 0) > 0;
+}

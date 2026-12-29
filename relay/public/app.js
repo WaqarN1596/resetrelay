@@ -74,6 +74,7 @@ function el(tag, props = {}, children = []) {
     else if (k === "textContent") node.textContent = v;
     else if (k === "dataset") Object.assign(node.dataset, v);
     else if (k === "checked" || k === "disabled") node[k] = Boolean(v);
+    else if (k === "onClick" && typeof v === "function") node.addEventListener("click", v);
     else node.setAttribute(k, String(v));
   }
   for (const c of Array.isArray(children) ? children : [children]) {
@@ -468,11 +469,24 @@ function renderAlerts() {
       }),
     ];
     if (state.pendingPairCode) {
+      const code = state.pendingPairCode;
       iosNodes.push(
         el("p", {
           className: "muted",
-          textContent: `Pairing code ready (not yet used): ${state.pendingPairCode}`,
-        })
+          textContent: `Pairing code ready (not yet used): ${code}`,
+        }),
+        el("div", { className: "btn-row" }, [
+          el("button", {
+            className: "btn btn--primary",
+            type: "button",
+            textContent: "Copy Pairing Code",
+            onClick: () => {
+              navigator.clipboard?.writeText(code).catch(() => {});
+              const msg = document.getElementById("connMsg");
+              if (msg) msg.textContent = "Code copied — open ResetRelay from your Home Screen and paste it below.";
+            },
+          }),
+        ])
       );
     }
     installCard.replaceChildren(...iosNodes);

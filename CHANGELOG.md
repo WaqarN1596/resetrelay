@@ -2,15 +2,18 @@
 
 All notable changes to ResetRelay will be documented in this file.
 
-## [0.7.0-a] — Unreleased (`feature/relay-deployment-pairing`)
+## [0.7.0-a] — 2026-12-29
 
 ### Added
-- Public repository preparation (already merged in PR #7): refreshed `README.md`, `docs/DEVELOPMENT.md`, `docs/icon.png`, issue templates, Dependabot, `permissions: contents: read` on CI, and repository switched to **Public**.
+- Public repository preparation (merged in PR #7): refreshed `README.md`, `docs/DEVELOPMENT.md`, `docs/icon.png`, issue templates, Dependabot, `permissions: contents: read` on CI, and repository switched to **Public**.
 - **Deploy to Cloudflare** readiness: `relay/package.json` `"deploy"` script runs `wrangler d1 migrations apply DB --remote && wrangler deploy`; `relay/.env.example` requires only `OWNER_TOKEN` (VAPID keys and `ntfy` optional).
-- Secure per-deployment relay initialization (`POST /api/v1/admin/initialize`, owner-only): generates a unique P-256 VAPID keypair via Web Crypto and persists it in private D1 (`meta.vapid_keypair`) when Worker secret overrides are blank; private keys are never returned by HTTP endpoints. Added owner-only `POST /api/v1/admin/rotate-vapid` (returns `409` if managed by Worker secrets) and `relayId`/`initialized`/`vapidSource` on `GET /api/v1/capabilities`.
-- `RelayClient`, `RelayURLValidator`, and `RelaySnapshotMapper` in `ResetRadarCore` (HTTPS-only remote validation, API v1 compatibility check, ETag/`304` cached snapshot consumption with seamless direct-provider fallback, duplicate public `ntfy` suppression when relay handles public alerts, single-use `#pair=` hash-fragment QR pairing, device listing, and revocation).
+- Secure per-deployment relay initialization (`POST /api/v1/admin/initialize`, owner-only, atomic `INSERT OR IGNORE` race-safe): generates a unique P-256 VAPID keypair via Web Crypto and persists it in private D1 (`meta.vapid_keypair`) when Worker secret overrides are blank; private keys are never returned by HTTP endpoints. Added owner-only `POST /api/v1/admin/rotate-vapid` (returns `409` if managed by Worker secrets) and `relayId`/`initialized`/`vapidSource` on `GET /api/v1/capabilities`.
+- `RelayClient`, `RelayURLValidator`, `RelayNoRedirectDelegate`, `RelayAlertPolicy`, and `RelaySnapshotMapper` in `ResetRadarCore` (HTTPS-only remote validation, HTTP redirect blocking so Bearer credentials never leak, API v1 compatibility check, ETag/`304` cached snapshot consumption with seamless direct-provider fallback, safe duplicate public `ntfy` suppression requiring a reachable and delivery-configured relay, single-use `#pair=` hash-fragment QR pairing, device listing, and revocation).
 - **Settings → Self-Hosted Relay & Mobile** in ResetRelay Mac (reusable by V0.7-B onboarding), with `OWNER_TOKEN` stored in macOS Keychain.
-- Simplified Mobile PWA Alerts Push card (`<details>` diagnostics) and safe `#pair=` hash intake (strips fragment via `history.replaceState`, never auto-claims on page load, warns iOS Safari users to install to Home Screen first).
+- Simplified Mobile PWA Alerts Push card (`<details>` diagnostics) and safe `#pair=` hash intake (strips fragment via `history.replaceState`, never auto-claims on page load, clears `pendingPairCode` on claim, warns iOS Safari users to install to Home Screen first with a **Copy Pairing Code** button + manual paste fallback).
+- Sanitized macOS popover Retina screenshots (`docs/screenshots/macos-popover-{dark,light}.png`, `macos-usage-banked-dark.png`) alongside the existing Mobile PWA screenshots in `README.md`.
+- Upgraded dev dependency `vitest` to `^5.1.2` (removing `tinypool`) and added `@types/node@^22`, resolving all 5 Dependabot dev-only vulnerability alerts (`npm audit`: **0 vulnerabilities**).
+- Note: Actual live Cloudflare deployment and physical iPhone/Android Web Push delivery remain unverified until V0.7-C.
 
 ## [0.6.0-c] — 2026-12-29
 

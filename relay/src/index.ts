@@ -21,6 +21,7 @@ import {
   savePreferences,
   saveSnapshot,
   saveStoredVapidKeys,
+  saveStoredVapidKeysIfAbsent,
   setMeta,
   upsertEvents,
   upsertProviderState,
@@ -431,12 +432,30 @@ export default {
       }
       const subject = env.VAPID_SUBJECT || "mailto:admin@resetrelay.invalid";
       const generated = await generateVapidKeyPair(subject);
-      await saveStoredVapidKeys(env.DB, {
+      const inserted = await saveStoredVapidKeysIfAbsent(env.DB, {
         publicKey: generated.publicKey,
         privateKey: generated.privateKey,
         subject: generated.subject,
         generatedAt: nowIso,
       });
+      if (!inserted) {
+        const winner = await resolveVapidConfig(env);
+        if (winner) {
+          return jsonResponse(
+            {
+              initialized: true,
+              created: false,
+              vapidSource: winner.source,
+              vapidPublicKey: winner.config.publicKey,
+              relayId: "resetrelay-relay",
+              apiVersion: "v1",
+              relayVersion: env.RELAY_VERSION,
+            },
+            200,
+            { "Cache-Control": "no-store" }
+          );
+        }
+      }
       return jsonResponse(
         {
           initialized: true,

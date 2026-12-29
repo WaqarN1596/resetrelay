@@ -265,6 +265,8 @@ describe("ResetRelay Mobile PWA helpers & RULES.md parity", () => {
     expect(appJs).toContain('history.replaceState(null, "", "#alerts")');
     expect(appJs).toContain("not yet consumed");
     expect(appJs).toContain("state.pendingPairCode = null");
+    expect(appJs).toContain("Copy Pairing Code");
+    expect(appJs).not.toMatch(/\bonclick\s*:/);
     // Must not auto-invoke pairWithCode inside intakePairingFragment
     const intakeSlice = appJs.slice(appJs.indexOf("function intakePairingFragment"));
     expect(intakeSlice.slice(0, intakeSlice.indexOf("// --- Boot ---"))).not.toContain("pairWithCode(");

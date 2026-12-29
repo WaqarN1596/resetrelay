@@ -83,6 +83,13 @@ function createMockD1() {
     };
 
     const runWrite = () => {
+      if (sql.startsWith("INSERT OR IGNORE INTO meta")) {
+        if (!meta.has(args[0])) {
+          meta.set(args[0], { value: args[1], updated_at: args[2] });
+          return { meta: { changes: 1 } };
+        }
+        return { meta: { changes: 0 } };
+      }
       if (sql.startsWith("INSERT INTO meta")) {
         meta.set(args[0], { value: args[1], updated_at: args[2] });
         return { meta: { changes: 1 } };
@@ -1041,5 +1048,19 @@ describe("pairing, auth, subscriptions, and baseline poll suppression", () => {
       headers: { Authorization: `Bearer ${secretEnv.OWNER_TOKEN}` },
     }), secretEnv);
     expect(conflictRes.status).toBe(409);
+
+    // Concurrent initialization on a fresh DB picks exactly ONE winning keypair
+    const raceDb = createMockD1();
+    const raceEnv = makeEnv(raceDb);
+    const raceAuth = { Authorization: `Bearer ${raceEnv.OWNER_TOKEN}` };
+    const [r1, r2] = await Promise.all([
+      worker.fetch(new Request("https://relay.example/api/v1/admin/initialize", { method: "POST", headers: raceAuth }), raceEnv),
+      worker.fetch(new Request("https://relay.example/api/v1/admin/initialize", { method: "POST", headers: raceAuth }), raceEnv),
+    ]);
+    const body1 = (await r1.json()) as any;
+    const body2 = (await r2.json()) as any;
+    expect([r1.status, r2.status].sort()).toEqual([200, 201]);
+    expect([body1.created, body2.created].sort()).toEqual([false, true]);
+    expect(body1.vapidPublicKey).toBe(body2.vapidPublicKey);
   });
 });

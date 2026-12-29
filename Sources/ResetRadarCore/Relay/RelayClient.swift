@@ -128,6 +128,7 @@ public enum RelayConnectionError: Error, LocalizedError, Equatable {
     case unauthorized
     case staleSnapshot
     case invalidResponse
+    case unexpectedRedirect(Int)
     case httpStatus(Int)
     case network(String)
 
@@ -145,6 +146,8 @@ public enum RelayConnectionError: Error, LocalizedError, Equatable {
             return "Relay snapshot is stale; falling back to direct providers."
         case .invalidResponse:
             return "Relay returned an invalid or unexpected response."
+        case .unexpectedRedirect(let code):
+            return "Relay returned HTTP \(code) redirect. Credentials are never forwarded to redirects; verify your relay URL."
         case .httpStatus(let code):
             return "Relay returned HTTP \(code)."
         case .network(let msg):
@@ -190,8 +193,41 @@ public protocol RelayHTTPTransport: Sendable {
     func request(url: URL, method: String, headers: [String: String], body: Data?, timeout: TimeInterval) async throws -> RelayHTTPResponse
 }
 
+/// Blocks all automatic HTTP redirects so owner/device Bearer tokens
+/// can never be forwarded to an unintended host.
+public final class RelayNoRedirectDelegate: NSObject, URLSessionTaskDelegate, Sendable {
+    public override init() { super.init() }
+
+    public func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping (URLRequest?) -> Void
+    ) {
+        completionHandler(nil)
+    }
+}
+
+public enum RelayAlertPolicy {
+    /// Suppresses Mac-originated public `ntfy` pushes ONLY when the relay is explicitly
+    /// configured to handle them, currently reachable/healthy, and has at least one
+    /// active public delivery channel (`ntfy` or Web Push) configured.
+    public static func shouldSuppressLocalPublicNtfy(
+        relayEnabled: Bool,
+        relayHandlesPublicNtfy: Bool,
+        relayReachable: Bool,
+        relayNtfyConfigured: Bool,
+        relayWebPushEnabled: Bool
+    ) -> Bool {
+        guard relayEnabled, relayHandlesPublicNtfy, relayReachable else { return false }
+        return relayNtfyConfigured || relayWebPushEnabled
+    }
+}
+
 public struct URLSessionRelayTransport: RelayHTTPTransport {
     private let session: URLSession
+    private let delegate = RelayNoRedirectDelegate()
 
     public init(session: URLSession? = nil) {
         if let session {
@@ -200,7 +236,7 @@ public struct URLSessionRelayTransport: RelayHTTPTransport {
             let cfg = URLSessionConfiguration.ephemeral
             cfg.timeoutIntervalForRequest = 10
             cfg.timeoutIntervalForResource = 15
-            self.session = URLSession(configuration: cfg)
+            self.session = URLSession(configuration: cfg, delegate: delegate, delegateQueue: nil)
         }
     }
 
@@ -255,6 +291,7 @@ public struct RelayClient: Sendable {
 
         // 1. Identity & API compatibility check
         let capResp = try await perform(url: baseURL.appendingPathComponent("api/v1/capabilities"), method: "GET")
+        if (300...399).contains(capResp.statusCode) { throw RelayConnectionError.unexpectedRedirect(capResp.statusCode) }
         guard capResp.statusCode == 200,
               let caps = try? JSONDecoder().decode(RelayCapabilities.self, from: capResp.data),
               caps.isCompatible else {
@@ -263,6 +300,7 @@ public struct RelayClient: Sendable {
 
         // 2. Health check
         let healthResp = try await perform(url: baseURL.appendingPathComponent("api/v1/health"), method: "GET")
+        if (300...399).contains(healthResp.statusCode) { throw RelayConnectionError.unexpectedRedirect(healthResp.statusCode) }
         guard healthResp.statusCode == 200,
               let health = try? JSONDecoder().decode(RelayHealth.self, from: healthResp.data) else {
             throw RelayConnectionError.incompatibleRelay
@@ -274,6 +312,7 @@ public struct RelayClient: Sendable {
             method: "POST",
             bearerToken: token
         )
+        if (300...399).contains(initResp.statusCode) { throw RelayConnectionError.unexpectedRedirect(initResp.statusCode) }
         if initResp.statusCode == 401 || initResp.statusCode == 403 {
             throw RelayConnectionError.unauthorized
         }
@@ -334,6 +373,7 @@ public struct RelayClient: Sendable {
             bearerToken: ownerToken,
             body: body
         )
+        if (300...399).contains(resp.statusCode) { throw RelayConnectionError.unexpectedRedirect(resp.statusCode) }
         if resp.statusCode == 401 || resp.statusCode == 403 { throw RelayConnectionError.unauthorized }
         guard resp.statusCode == 201 else { throw RelayConnectionError.httpStatus(resp.statusCode) }
         struct DTO: Decodable { let pairingToken: String; let label: String; let expiresAt: String }
@@ -351,6 +391,7 @@ public struct RelayClient: Sendable {
             method: "GET",
             bearerToken: ownerToken
         )
+        if (300...399).contains(resp.statusCode) { throw RelayConnectionError.unexpectedRedirect(resp.statusCode) }
         if resp.statusCode == 401 || resp.statusCode == 403 { throw RelayConnectionError.unauthorized }
         guard resp.statusCode == 200 else { throw RelayConnectionError.httpStatus(resp.statusCode) }
         struct DTO: Decodable { let devices: [RelayDeviceRecord] }
@@ -367,6 +408,7 @@ public struct RelayClient: Sendable {
             method: "DELETE",
             bearerToken: ownerToken
         )
+        if (300...399).contains(resp.statusCode) { throw RelayConnectionError.unexpectedRedirect(resp.statusCode) }
         if resp.statusCode == 401 || resp.statusCode == 403 { throw RelayConnectionError.unauthorized }
         guard resp.statusCode == 200 else { throw RelayConnectionError.httpStatus(resp.statusCode) }
     }

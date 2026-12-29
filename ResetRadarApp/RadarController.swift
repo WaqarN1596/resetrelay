@@ -67,6 +67,8 @@ final class RadarController: ObservableObject {
     @Published private(set) var relayIsWorking: Bool = false
     @Published private(set) var relayDevices: [RelayDeviceRecord] = []
     @Published private(set) var relayPairingResult: RelayPairingResult?
+    @Published private(set) var relayNtfyConfigured: Bool = false
+    @Published private(set) var relayWebPushEnabled: Bool = false
     @Published private(set) var phoneTestStatus: String?
 
     var onStateUpdated: ((ResetSnapshot) -> Void)?
@@ -138,6 +140,32 @@ final class RadarController: ObservableObject {
             }
         }
     }
+
+    #if DEBUG
+    /// Lightweight in-memory initializer for SwiftUI previews and sanitized screenshot rendering.
+    /// Does not read/write UserDefaults, Keychain, or disk caches.
+    init(
+        snapshotForPreview: ResetSnapshot,
+        personalForPreview: PersonalAccountSnapshot,
+        personalEnabled: Bool
+    ) {
+        var previewPrefs = UserPreferences()
+        previewPrefs.personalIntegrationEnabled = personalEnabled
+        previewPrefs.bankedExpiryRemindersEnabled = true
+        self.preferences = previewPrefs
+        self.persisted = PersistedRadarState()
+        self.snapshot = snapshotForPreview
+        self.personalSnapshot = personalForPreview
+        self.personalResetEvents = []
+        self.redemptionLedger = []
+        self.httpClient = URLSessionHTTPClient()
+        self.relayClient = RelayClient()
+        let cliClient = CodexCLIClient()
+        self.personalClient = cliClient
+        self.redemptionExecutor = cliClient
+        self.providers = []
+    }
+    #endif
 
     func start() {
         notifications.onAuthorizationBecameAvailable = { [weak self] in
@@ -822,8 +850,15 @@ final class RadarController: ObservableObject {
             recordNotificationFailure(key: key, now: now)
         }
 
-        // Prevent duplicate public ntfy alerts when the user's self-hosted relay handles them.
-        let relaySuppressesPublicNtfy = preferences.relayEnabled && preferences.relayHandlesPublicNtfy
+        // Prevent duplicate public ntfy alerts ONLY when the user's self-hosted relay
+        // is reachable AND configured to deliver public alerts (ntfy or Web Push).
+        let relaySuppressesPublicNtfy = RelayAlertPolicy.shouldSuppressLocalPublicNtfy(
+            relayEnabled: preferences.relayEnabled,
+            relayHandlesPublicNtfy: preferences.relayHandlesPublicNtfy,
+            relayReachable: relayConnected,
+            relayNtfyConfigured: relayNtfyConfigured,
+            relayWebPushEnabled: relayWebPushEnabled
+        )
         if !relaySuppressesPublicNtfy,
            let cat = target.state.notificationCategory,
            preferences.isPhoneNotificationEnabled(cat) {
@@ -1149,6 +1184,8 @@ final class RadarController: ObservableObject {
                 self.preferences.relayURL = verified.baseURL.absoluteString
                 self.preferences.relayEnabled = true
                 self.relayConnected = true
+                self.relayNtfyConfigured = verified.capabilities.ntfyConfigured
+                self.relayWebPushEnabled = verified.capabilities.webPushEnabled || verified.initResult.initialized
                 self.lastRelayETag = nil
                 self.relayStatusMessage = "Connected (v\(verified.capabilities.relayVersion) · VAPID: \(verified.initResult.vapidSource))"
                 await self.refreshRelayDevicesAsync()
@@ -1163,6 +1200,8 @@ final class RadarController: ObservableObject {
         preferences.relayEnabled = false
         preferences.relayHandlesPublicNtfy = false
         relayConnected = false
+        relayNtfyConfigured = false
+        relayWebPushEnabled = false
         relayOwnerToken = ""
         relayDevices = []
         relayPairingResult = nil
