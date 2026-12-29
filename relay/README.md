@@ -1,8 +1,19 @@
-# ResetRelay Relay
+# ResetRelay Relay & Mobile PWA
 
-Optional, **self-hosted** Cloudflare Worker backend for always-on public Codex reset monitoring and Web Push notifications — deployed under **your own Cloudflare account**.
+Optional, **self-hosted** Cloudflare Worker backend + installable **Mobile Progressive Web App (PWA)** for always-on public Codex reset monitoring and Web Push notifications — deployed together under **your own Cloudflare account**.
 
-> **Privacy boundary:** This relay monitors **public** reset trackers only. It never receives Codex authentication credentials, browser cookies, session tokens, email addresses, personal usage, banked reset IDs, or auto-redemption permissions.
+> **Privacy boundary:** This relay and PWA monitor **public** reset trackers only. They never receive Codex authentication credentials, browser cookies, session tokens, email addresses, personal usage, banked reset IDs, or auto-redemption permissions.
+
+## Mobile PWA (`public/`)
+
+Zero-dependency HTML/CSS/JS companion (**76.9 KB raw / 21.4 KB gzip** code payload) served directly alongside the Worker via Workers static assets:
+- **Overview**: Authoritative status & honest timing per `RULES.md`, dual forecast (`reset_outlook` + preserved global-only), TiboSay estimate, latest `@thsottiaux` signal, last reported reset, Codex usage shortcut, relay health & attribution.
+- **History**: Paginated public events with category filter chips (`All`, `Resets`, `Announcements`, `Hints`, `Banked`).
+- **Alerts**: Platform-specific Home Screen install guidance (including iOS Web Push prerequisite), pairing/owner connection, Web Push subscribe/unsubscribe, categories, threshold slider, and test delivery diagnostics. Quiet hours are deferred to V0.8.
+
+Screenshots (`520×860`, rendered locally from `relay/public/`):
+- `docs/screenshots/overview-dark.png` · `docs/screenshots/overview-light.png`
+- `docs/screenshots/history-dark.png` · `docs/screenshots/alerts-dark.png`
 
 ## API Routes (`v1`)
 
@@ -89,6 +100,17 @@ Use these steps to run a real personal deployment under your own Cloudflare acco
    - Check `GET https://<your-worker>.workers.dev/api/v1/health` (wait ~1 min for the first Cron run to establish baseline).
    - Check `GET https://<your-worker>.workers.dev/api/v1/snapshot` and confirm `ETag` returns `304` on `If-None-Match`.
    - Monitor real invocation CPU time in Cloudflare Dashboard → Workers & Pages → `resetrelay-relay` → Metrics (verify VAPID ES256 + RFC 8291 stays within the 10 ms free-tier CPU limit).
-   - Real iPhone/Android Web Push delivery requires the V0.6-C Mobile PWA (or a manual browser subscription POST to `/api/v1/subscriptions` followed by `POST /api/v1/test-notification`).
+   - **Phone setup & install**: Open `https://<your-worker>.workers.dev` on your phone. On iPhone/iPad Safari, tap **Share → Add to Home Screen** first (required by iOS for Web Push). Open the installed icon, go to **Alerts**, paste a single-use pairing code (`POST /api/v1/pairing` with `OWNER_TOKEN`) or owner token, tap **Enable Push Alerts**, and tap **Send Test**.
+   - **Verify while Mac is off**: Power off or disconnect your Mac and confirm a public test notification arrives on your phone. *(Not yet verified on a real deployment.)*
 
-> **Local migration testing:** `npx wrangler d1 migrations apply DB --local` validates `migrations/0001_init.sql` against real local SQLite/Miniflare without touching Cloudflare.
+### Deleting a Test Deployment
+
+```bash
+cd relay
+npx wrangler delete
+npx wrangler d1 delete resetrelay-db
+```
+
+> **Local migration & dev testing:**
+> - `npx wrangler d1 migrations apply DB --local` validates `migrations/0001_init.sql` against local SQLite/Miniflare.
+> - `npm run dev` (`wrangler dev`) runs the Worker + Mobile PWA locally with zero cloud resources.

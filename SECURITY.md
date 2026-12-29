@@ -22,6 +22,7 @@
   - Paired devices receive scoped tokens (`device` role) and cannot modify owner preferences, create pairing tokens, list/revoke devices, or trigger test notifications.
   - Outbound `ntfy` URLs block HTTP and private/loopback/link-local hosts (SSRF protection); Web Push endpoints are restricted to HTTPS on known browser push service domains.
   - Request bodies are bounded to 16 KB, upstream responses are UTF-8 byte-bounded, `Retry-After` backoff is honored, and Worker observability logs default to disabled.
+  - **Mobile PWA (`relay/public/`, V0.6-C)**: Strict `Content-Security-Policy` (`default-src 'self'`, zero inline scripts/handlers), `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY`, safe DOM text rendering (`textContent`), `http:`/`https:`-only external links, atomic single-use pairing claims, no admin tokens bundled in frontend assets or URLs/QR codes, and Service Worker exclusion of all authenticated/sensitive routes.
 
 ## Reporting a Vulnerability
 

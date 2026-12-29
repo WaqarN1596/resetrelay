@@ -2,7 +2,17 @@
 
 All notable changes to ResetRelay will be documented in this file.
 
-## [0.6.0-b] — Unreleased (`feature/self-hosted-cloudflare-relay`)
+## [0.6.0-c] — Unreleased (`feature/mobile-pwa`)
+
+### Added
+- Zero-dependency, native-inspired **ResetRelay Mobile PWA** under `relay/public/` (total code payload **76.9 KB raw / 21.4 KB gzip**, served directly via Cloudflare Workers static assets).
+- Three tabbed sections with iOS safe-area support, light/dark system colors, accessible contrast, and keyboard arrow navigation: **Overview**, **History** (category filter chips + pagination), and **Alerts** (platform-specific install guidance, pairing/owner connection, Web Push subscribe/unsubscribe, categories, threshold slider, and test delivery diagnostics).
+- Extracted PWA icons (`180`, `192`, `512`, `512` maskable) from the existing `ResetRadarApp/AppIcon.icns`, plus `manifest.webmanifest`.
+- Service Worker (`sw.js`) with versioned static precaching, network-first public snapshot/events caching (`X-ResetRelay-Cached` offline indicator), strict exclusion of auth/pairing/preferences/subscriptions/test-push endpoints, Web Push display, and notification-click routing.
+- Pure `helpers.js` sharing `RULES.md` presentation rules across `app.js` and 7 new Vitest unit tests (`28/28` relay+PWA tests passing, `71/71` Swift tests passing).
+- Captured rendered screenshots under `relay/docs/screenshots/` and documented controlled Cloudflare Free-tier deployment + teardown steps in `relay/README.md`. No cloud resources deployed; physical-device Web Push and live Free-tier CPU remain unverified.
+
+## [0.6.0-b] — 2026-12-29
 
 ### Added
 - Self-contained, zero-runtime-dependency Cloudflare Worker relay under `relay/` for optional user-owned, always-on public Codex reset monitoring.
