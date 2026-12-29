@@ -1,0 +1,32 @@
+name: Bug report
+description: Report a bug in ResetRelay Mac, Relay, or Mobile PWA
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      options:
+        - macOS Menu Bar App
+        - Self-Hosted Cloudflare Relay
+        - Mobile PWA
+        - Documentation / Packaging
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Please remove any emails, API tokens, pairing codes, or private topics before submitting.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+  - type: input
+    id: version
+    attributes:
+      label: Environment
+      placeholder: "e.g., macOS 15.x (Intel/Apple Silicon), ResetRelay v0.6.0-c"
