@@ -323,3 +323,37 @@ export async function listSubscriptionsForCaller(
 export async function removeSubscriptionById(db: D1Database, id: string): Promise<void> {
   await db.prepare("DELETE FROM subscriptions WHERE id = ?").bind(id).run();
 }
+
+export async function clearAllSubscriptions(db: D1Database): Promise<void> {
+  await db.prepare("DELETE FROM subscriptions").run();
+}
+
+export interface StoredVapidKeys {
+  publicKey: string;
+  privateKey: string;
+  subject: string;
+  generatedAt: string;
+}
+
+export async function getStoredVapidKeys(db: D1Database): Promise<StoredVapidKeys | null> {
+  const raw = await getMeta(db, "vapid_keypair");
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as Partial<StoredVapidKeys>;
+    if (typeof parsed.publicKey === "string" && typeof parsed.privateKey === "string" && typeof parsed.subject === "string") {
+      return {
+        publicKey: parsed.publicKey,
+        privateKey: parsed.privateKey,
+        subject: parsed.subject,
+        generatedAt: typeof parsed.generatedAt === "string" ? parsed.generatedAt : "",
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export async function saveStoredVapidKeys(db: D1Database, keys: StoredVapidKeys): Promise<void> {
+  await setMeta(db, "vapid_keypair", JSON.stringify(keys), keys.generatedAt);
+}

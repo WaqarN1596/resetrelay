@@ -52,7 +52,34 @@ npm run typecheck
 npm test
 ```
 
-## Controlled Cloudflare Deployment (Free Tier — Manual Setup)
+## Deploy to Cloudflare (Recommended)
+
+<a href="https://deploy.workers.cloudflare.com/?url=https://github.com/WaqarN1596/resetrelay/tree/main/relay"><img src="https://deploy.workers.cloudflare.com/button" alt="Deploy to Cloudflare" /></a>
+
+### What Cloudflare Automates vs. What You Do
+| Step | Handled By |
+| --- | --- |
+| Cloning `relay/` into your GitHub account, installing deps, building Worker + static PWA | **Automatic** |
+| Provisioning a free D1 database and replacing `database_id` | **Automatic** |
+| Pre-populating the `deploy` script (`wrangler d1 migrations apply DB --remote && wrangler deploy`) | **Automatic** |
+| Configuring the 1-minute Cron Trigger & `workers.dev` HTTPS URL | **Automatic** |
+| Signing in to Cloudflare (free plan) and authorizing GitHub repo creation | **You (in browser)** |
+| Entering a unique random `OWNER_TOKEN` (16+ chars) when prompted | **You (in browser)** |
+| Generating unique P-256 VAPID Web Push keys | **Automatic** on first authenticated **Connect Relay** (`POST /api/v1/admin/initialize`) |
+
+> **No unauthenticated claiming:** You must supply your own unique `OWNER_TOKEN` at deployment time. Leaving `VAPID_*` blank lets your Worker generate a unique keypair via Web Crypto and store it in your private D1 database (`meta.vapid_keypair`). Private keys are never returned by any HTTP endpoint or logged. You can still supply explicit `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` Worker secrets if you prefer.
+
+### Updating Your Deployment (Preserving Data)
+Cloudflare's Deploy to Cloudflare clones a **copy** of `relay/` into your own GitHub account — it does **not** automatically pull future upstream ResetRelay changes. To update while preserving D1 data, secrets, paired devices, and subscriptions:
+1. Sync or copy the updated `relay/` files from `WaqarN1596/resetrelay` into your cloned repo (keep your `wrangler.jsonc` `database_id`!).
+2. Push to your repo's default branch — Cloudflare Workers Builds runs `npm run deploy` (`wrangler d1 migrations apply DB --remote && npx wrangler deploy`), applying only new migrations and preserving existing tables and secrets.
+
+### Rotating Credentials & Revoking Devices
+- **Revoke a phone:** Use **ResetRelay Mac → Settings → Self-Hosted Relay → Revoke** (or `DELETE /api/v1/devices/:id` with `OWNER_TOKEN`).
+- **Rotate `OWNER_TOKEN`:** Update `OWNER_TOKEN` in Cloudflare Dashboard → Worker → Settings → Variables & Secrets (or `npx wrangler secret put OWNER_TOKEN`), then reconnect in ResetRelay Mac.
+- **Rotate auto-generated VAPID keys:** `POST /api/v1/admin/rotate-vapid` with `OWNER_TOKEN` (clears old push subscriptions so devices re-subscribe under the new key).
+
+### Controlled CLI Deployment (Alternative — Manual Setup)
 
 Use these steps to run a real personal deployment under your own Cloudflare account (zero paid resources required; V0.6-D will automate this with **Deploy to Cloudflare**):
 

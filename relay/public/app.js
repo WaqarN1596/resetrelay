@@ -38,6 +38,7 @@ const state = {
   auth: readJsonStorage(STORAGE_AUTH_KEY), // { token, role, label, deviceId? }
   prefs: null,
   callerSubs: [],
+  pendingPairCode: null,
   swReg: null,
   pollTimer: null,
   countdownTimer: null,
@@ -459,13 +460,22 @@ function renderAlerts() {
   const installCard = document.getElementById("installCard");
   if (ctx.needsIOSInstallFirst) {
     installCard.hidden = false;
-    installCard.replaceChildren(
+    const iosNodes = [
       el("h2", { className: "section-label", textContent: "Install on iPhone / iPad" }),
       el("p", {
         className: "muted",
-        textContent: "On iOS, Web Push notifications require installing ResetRelay to your Home Screen first. Tap Share, then “Add to Home Screen”, and open ResetRelay from the Home Screen icon.",
-      })
-    );
+        textContent: "On iOS, Web Push notifications require installing ResetRelay to your Home Screen first. Tap Share, then “Add to Home Screen”, and open ResetRelay from the Home Screen icon before redeeming your pairing code so it is not used up in Safari.",
+      }),
+    ];
+    if (state.pendingPairCode) {
+      iosNodes.push(
+        el("p", {
+          className: "muted",
+          textContent: `Pairing code ready (not yet used): ${state.pendingPairCode}`,
+        })
+      );
+    }
+    installCard.replaceChildren(...iosNodes);
   } else if (!ctx.standalone && ctx.isAndroid) {
     installCard.hidden = false;
     installCard.replaceChildren(
@@ -705,6 +715,7 @@ async function pairWithCode() {
       return;
     }
     state.auth = { token: data.deviceToken, role: "device", deviceId: data.deviceId, label: data.label };
+    state.pendingPairCode = null;
     writeJsonStorage(STORAGE_AUTH_KEY, state.auth);
     input.value = "";
     msg.textContent = "";
@@ -992,11 +1003,34 @@ function bindEvents() {
   });
 }
 
+// --- Hash-Fragment Pairing Code Intake (NEVER auto-claims on load!) ---
+function intakePairingFragment() {
+  const hash = location.hash || "";
+  if (!hash.startsWith("#pair=")) return false;
+  let rawCode = "";
+  try {
+    rawCode = decodeURIComponent(hash.slice("#pair=".length)).trim();
+  } catch {
+    rawCode = "";
+  }
+  // Strip pairing fragment from address bar / history immediately
+  history.replaceState(null, "", "#alerts");
+  if (rawCode.length >= 16) {
+    state.pendingPairCode = rawCode;
+    const input = document.getElementById("pairingCodeInput");
+    const msg = document.getElementById("connMsg");
+    if (input) input.value = rawCode;
+    if (msg) msg.textContent = "Pairing code loaded — tap Pair Device to authorize (not yet consumed).";
+  }
+  return true;
+}
+
 // --- Boot ---
 bindEvents();
 registerServiceWorker();
 renderOverview();
-switchTab(location.hash.slice(1) || "overview", false);
+const hadPairFragment = intakePairingFragment();
+switchTab(hadPairFragment ? "alerts" : (location.hash.slice(1) || "overview"), false);
 refreshOverview();
 if (state.auth?.token) refreshAuthData();
 startPolling();

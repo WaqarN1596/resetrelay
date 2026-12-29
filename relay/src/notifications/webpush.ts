@@ -20,6 +20,25 @@ export interface VapidConfig {
   subject: string;    // e.g. mailto:admin@example.com
 }
 
+/** Generates a fresh, cryptographically random P-256 VAPID keypair via native Web Crypto. */
+export async function generateVapidKeyPair(subject = "mailto:admin@resetrelay.invalid"): Promise<VapidConfig> {
+  const pair = (await crypto.subtle.generateKey(
+    { name: "ECDSA", namedCurve: "P-256" },
+    true,
+    ["sign", "verify"]
+  )) as CryptoKeyPair;
+  const pubRaw = new Uint8Array((await crypto.subtle.exportKey("raw", pair.publicKey)) as ArrayBuffer);
+  const jwk = (await crypto.subtle.exportKey("jwk", pair.privateKey)) as JsonWebKey;
+  if (!jwk.d || pubRaw.length !== 65 || pubRaw[0] !== 0x04) {
+    throw new Error("Failed to export generated VAPID P-256 keypair");
+  }
+  return {
+    publicKey: base64UrlEncode(pubRaw),
+    privateKey: jwk.d,
+    subject,
+  };
+}
+
 export async function createVapidAuthHeader(endpoint: string, vapid: VapidConfig, nowSeconds = Math.floor(Date.now() / 1000)): Promise<string> {
   const origin = new URL(endpoint).origin;
   const headerB64 = base64UrlEncode(new TextEncoder().encode(JSON.stringify({ typ: "JWT", alg: "ES256" })));

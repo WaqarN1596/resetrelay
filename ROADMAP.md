@@ -25,7 +25,7 @@ ResetRelay is a **free, open-source, local-first** utility. Maintainers do **not
 - **V0.6-A** — Personal phone notifications (`ntfy`), advance-scheduled banked expiry reminders, and QR setup. *(Complete — `v0.6.0-a`)*
 - **V0.6-B** — Self-hosted Cloudflare Worker relay (public alerts only). *(Complete — `v0.6.0-b`)*
 - **V0.6-C** — Mobile PWA (public dashboard + Web Push). *(Complete — `v0.6.0-c`)*
-- **V0.7-A** — Public repository, one-click Deploy to Cloudflare, secure initialization, Mac relay connection, and secure device pairing. *(In progress)*
+- **V0.7-A** — Public repository, one-click Deploy to Cloudflare, secure initialization, Mac relay connection, and secure device pairing. *(PR #8 in review)*
 - **V0.7-B** — Native Mac first-launch onboarding and unified settings. *(Planned)*
 - **V0.7-C** — Real-world Cloudflare Free-tier deployment and physical-device testing. *(Planned)*
 - **V0.8** — Mac and mobile visual polish and quality-of-life improvements (including quiet hours). *(Planned)*

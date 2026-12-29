@@ -141,27 +141,33 @@
           <h2 class="section-label">Push Notifications</h2>
           <span id="subStatusBadge" class="badge">Off</span>
         </div>
-        <div class="kv-row">
-          <span>Browser permission</span>
-          <span id="permStatus">—</span>
-        </div>
-        <div class="kv-row">
-          <span>Web Push support</span>
-          <span id="pushSupportStatus">—</span>
-        </div>
-        <div class="kv-row">
-          <span>Relay Web Push</span>
-          <span id="relayPushStatus">—</span>
-        </div>
-        <div id="alertsActionRow" class="btn-row" style="margin-top:4px">
+        <div class="btn-row">
           <button id="enablePushBtn" class="btn btn--primary" type="button">Enable Push Alerts</button>
           <button id="disablePushBtn" class="btn btn--danger" type="button" hidden>Unsubscribe</button>
           <button id="testPushBtn" class="btn" type="button">Send Test</button>
         </div>
         <p id="alertsMsg" class="muted" role="status"></p>
         <p class="muted">
-          Always-on delivery runs on your Cloudflare Worker, even when your Mac is off. Server acceptance does not guarantee visible display if your device blocks or silences notifications. Quiet hours are planned for V0.8.
+          Always-on delivery runs on your Cloudflare Worker, even when your Mac is off. Server acceptance does not guarantee visible display if your device silences notifications.
         </p>
+        <details>
+          <summary>Diagnostics &amp; technical details</summary>
+          <div class="detail-body">
+            <div class="kv-row">
+              <span>Browser permission</span>
+              <span id="permStatus">—</span>
+            </div>
+            <div class="kv-row">
+              <span>Web Push support</span>
+              <span id="pushSupportStatus">—</span>
+            </div>
+            <div class="kv-row">
+              <span>Relay Web Push</span>
+              <span id="relayPushStatus">—</span>
+            </div>
+            <span class="muted">Quiet hours are planned for V0.8.</span>
+          </div>
+        </details>
       </div>
 
       <div class="card">
