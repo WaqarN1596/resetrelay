@@ -230,13 +230,14 @@ struct SettingsView: View {
                             .fixedSize(horizontal: false, vertical: true)
 
                         HStack(spacing: 8) {
-                            TextField("Topic (keep private)", text: binding(\.ntfyTopic))
+                            TextField("Unlisted topic (keep private)", text: binding(\.ntfyTopic))
                                 .textFieldStyle(.roundedBorder)
                                 .font(.caption)
                             Button("Generate") {
                                 controller.generateRandomNtfyTopic()
                             }
                             .controlSize(.small)
+                            .help("Generate a random unlisted topic name (not an authenticated private topic)")
                         }
 
                         if !controller.preferences.ntfyTopic.isEmpty,

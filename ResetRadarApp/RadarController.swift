@@ -583,6 +583,7 @@ final class RadarController: ObservableObject {
 
         let token = ntfyBearerToken.isEmpty ? nil : ntfyBearerToken
         let allowLocal = preferences.allowInsecureLocalNtfy
+        let currentHost = URL(string: preferences.ntfyServerURL)?.host?.lowercased()
 
         Task.detached(priority: .utility) { [weak self] in
             var updates: [ScheduledPhoneReminderRecord] = []
@@ -615,11 +616,14 @@ final class RadarController: ObservableObject {
                     updates.append(finalRec)
 
                 case let .cancel(record):
+                    let originalHost = URL(string: record.serverURL)?.host?.lowercased()
+                    // Only forward Bearer token to the same host it was configured for.
+                    let scopedToken = (originalHost != nil && originalHost == currentHost) ? token : nil
                     let res = await PhoneNotificationSender.cancel(
                         serverURL: record.serverURL,
                         topic: record.topic,
                         sequenceID: record.sequenceID,
-                        bearerToken: token,
+                        bearerToken: scopedToken,
                         allowInsecureLocal: allowLocal
                     )
                     var finalRec = record
