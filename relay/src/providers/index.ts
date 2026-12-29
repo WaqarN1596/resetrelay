@@ -1,5 +1,128 @@
 import { extractXPostId, fnv1aHex, readBoundedJson, readBoundedText, safeHttpUrl, sanitizeText } from "../security";
-import type { EventClassification, ProviderID, ProviderStateRecord, ResetEvent, ResetForecast } from "../types";
+import type { EventClassification, ProviderID, ProviderStateRecord, ResetEvent, ResetForecast, TimingPrecision } from "../types";
+
+export interface ResolvedTiming {
+  precision: TimingPrecision;
+  scheduledTime: string | null;
+  expectedDateLabel: string | null;
+  expectedWindowLabel: string | null;
+  expirationDeadline: string | null;
+}
+
+const MONTH_SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+function formatMonthDayInTZ(ms: number, timeZone: string): string {
+  try {
+    return new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone }).format(new Date(ms));
+  } catch {
+    const d = new Date(ms);
+    return `${MONTH_SHORT[d.getUTCMonth()]} ${d.getUTCDate()}`;
+  }
+}
+
+function getLocalParts(ms: number, timeZone: string): { year: number; month: number; day: number; hour: number; minute: number } {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).formatToParts(new Date(ms));
+  const get = (t: string) => Number(parts.find((p) => p.type === t)?.value ?? "0");
+  return { year: get("year"), month: get("month"), day: get("day"), hour: get("hour") % 24, minute: get("minute") };
+}
+
+export function isSyntheticEndOfDay(iso: string | null, windowLabel: string | null = null, timeZone = "America/Los_Angeles"): boolean {
+  if (windowLabel) {
+    const lower = windowLabel.toLowerCase();
+    if (lower.includes("end of ") || lower.includes("12:00 am") || lower.includes("midnight")) return true;
+  }
+  if (!iso) return false;
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) return false;
+  const p = getLocalParts(ms, timeZone);
+  return (p.hour === 0 && p.minute === 0) || (p.hour === 23 && p.minute >= 58);
+}
+
+/**
+ * Mirrors ResetRadarCore's AnnouncementTimingResolver so Mac, Relay, and Mobile PWA
+ * agree on exact times vs date-only announcements vs synthetic midnight deadlines.
+ */
+export function resolveAnnouncementTiming(params: {
+  text: string;
+  postTimestampIso: string;
+  providerDeadlineIso?: string | null;
+  providerTimeZone?: string | null;
+  providerWindowLabel?: string | null;
+}): ResolvedTiming {
+  const tz = params.providerTimeZone || "America/Los_Angeles";
+  const postMs = Date.parse(params.postTimestampIso);
+  const safePostMs = Number.isFinite(postMs) ? postMs : Date.now();
+  const lower = params.text.toLowerCase();
+
+  let dayOffset: number | null = null;
+  if (lower.includes("tomorrow")) dayOffset = 1;
+  else if (["today", "tonight", "this afternoon", "this evening", "this morning"].some((k) => lower.includes(k))) dayOffset = 0;
+
+  const targetLabel = dayOffset !== null ? formatMonthDayInTZ(safePostMs + dayOffset * 86_400_000, tz) : null;
+
+  // Approximate window check
+  const approxPhrases = ["this morning", "this afternoon", "this evening", "tonight", "later today", "sometime today", "sometime tomorrow", "morning", "afternoon", "evening"];
+  const hasExplicitClock = /\b(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b/i.test(params.text) || /\b([01]?\d|2[0-3]):([0-5]\d)\s*(utc|gmt|pt|pst|pdt|et|est|edt)\b/i.test(params.text);
+
+  if (!hasExplicitClock) {
+    const matchedWindow = approxPhrases.find((p) => lower.includes(p)) ?? null;
+    if (matchedWindow && (lower.includes("this ") || lower.includes("later ") || lower.includes("tonight") || lower.includes("sometime ") || lower.includes("tomorrow "))) {
+      return {
+        precision: "approximateWindow",
+        scheduledTime: null,
+        expectedDateLabel: targetLabel,
+        expectedWindowLabel: matchedWindow,
+        expirationDeadline: params.providerDeadlineIso ?? new Date(safePostMs + 36 * 3600_000).toISOString(),
+      };
+    }
+    if (targetLabel !== null) {
+      return {
+        precision: "dateOnly",
+        scheduledTime: null,
+        expectedDateLabel: targetLabel,
+        expectedWindowLabel: null,
+        expirationDeadline: params.providerDeadlineIso ?? new Date(safePostMs + 36 * 3600_000).toISOString(),
+      };
+    }
+  }
+
+  if (params.providerDeadlineIso && !isSyntheticEndOfDay(params.providerDeadlineIso, params.providerWindowLabel ?? null, tz)) {
+    return {
+      precision: "exactTime",
+      scheduledTime: params.providerDeadlineIso,
+      expectedDateLabel: formatMonthDayInTZ(Date.parse(params.providerDeadlineIso), tz),
+      expectedWindowLabel: null,
+      expirationDeadline: new Date(Date.parse(params.providerDeadlineIso) + 6 * 3600_000).toISOString(),
+    };
+  }
+
+  if (params.providerDeadlineIso) {
+    const adjMs = Date.parse(params.providerDeadlineIso) - 60_000;
+    return {
+      precision: "dateOnly",
+      scheduledTime: null,
+      expectedDateLabel: formatMonthDayInTZ(adjMs, tz),
+      expectedWindowLabel: null,
+      expirationDeadline: params.providerDeadlineIso,
+    };
+  }
+
+  return {
+    precision: "unspecified",
+    scheduledTime: null,
+    expectedDateLabel: null,
+    expectedWindowLabel: null,
+    expirationDeadline: new Date(safePostMs + 36 * 3600_000).toISOString(),
+  };
+}
 
 export interface ProviderFetchOutput {
   provider: ProviderID;
@@ -37,7 +160,7 @@ export function classifyText(text: string, fallbackHint = false): EventClassific
   if (["rolling out", "propagating", "10-15 minutes", "taking effect", "in progress"].some((p) => lower.includes(p)) && lower.includes("reset")) {
     return "resetPropagating";
   }
-  if (["tomorrow there is another", "lands by", "scheduled for", "reset at", "will reset"].some((p) => lower.includes(p))) {
+  if (["tomorrow there is another", "lands by", "scheduled for", "reset at", "will reset", "reset tomorrow", "reset today", "reset tonight", "reset sometime", "reset this afternoon"].some((p) => lower.includes(p))) {
     return "officialAnnouncement";
   }
   if (lower.includes("reset") && ["cooking", "surprise", "gift", "button", "might reset", "holiday", "milestone", "soon"].some((p) => lower.includes(p))) {
@@ -84,6 +207,7 @@ export function parseCodexResetForecast(data: unknown, nowIso: string): {
   primary: ResetForecast | null;
   globalOnly: ResetForecast | null;
   alertEvent: ResetEvent | null;
+  officialSignalEvent: ResetEvent | null;
 } {
   const obj = (data ?? {}) as Record<string, any>;
   const topUpdated = typeof obj.updated_at === "string" ? obj.updated_at : nowIso;
@@ -155,7 +279,46 @@ export function parseCodexResetForecast(data: unknown, nowIso: string): {
     };
   }
 
-  return { primary: combined ?? globalOnly, globalOnly, alertEvent };
+  let officialSignalEvent: ResetEvent | null = null;
+  const off = obj.official_signal;
+  if (off && typeof off.tweet_id === "string" && typeof off.at === "string") {
+    const summary = sanitizeText(off.summary ?? "");
+    const url = safeHttpUrl(off.url);
+    const postId = extractXPostId(url) ?? (/^\d{10,}$/.test(off.tweet_id) ? off.tweet_id : null);
+    const sigType = String(off.signal_type ?? "").toLowerCase();
+    const isAnn = sigType.includes("commitment") || sigType.includes("announc") || sigType.includes("scheduled");
+    const cls: EventClassification = isAnn ? "officialAnnouncement" : (classifyText(summary, true) === "unrelated" ? "officialHint" : classifyText(summary, true));
+    const timing = resolveAnnouncementTiming({
+      text: summary,
+      postTimestampIso: off.at,
+      providerDeadlineIso: typeof (off.window?.target_at ?? off.window?.end_at) === "string" ? (off.window?.target_at ?? off.window?.end_at) : null,
+      providerTimeZone: typeof off.window?.time_zone === "string" ? off.window.time_zone : null,
+      providerWindowLabel: typeof off.window?.label === "string" ? off.window.label : null,
+    });
+    officialSignalEvent = {
+      canonicalId: makeCanonicalId(postId, "regular", off.at),
+      originalPostId: postId,
+      sourceUrl: url,
+      provider: "codex-reset.com",
+      corroboratingProviders: ["codex-reset.com"],
+      eventTimestamp: off.at,
+      fetchedAt: nowIso,
+      classification: cls,
+      resetType: "regular",
+      announcementStatus: isAnn ? "announced" : "hinted",
+      summary,
+      author: "@thsottiaux",
+      expectedDeadline: timing.expirationDeadline,
+      timingPrecision: timing.precision,
+      scheduledTime: timing.scheduledTime,
+      expectedDateLabel: timing.expectedDateLabel,
+      expectedWindowLabel: timing.expectedWindowLabel,
+      bankedExpiration: null,
+      disagreement: null,
+    };
+  }
+
+  return { primary: combined ?? globalOnly, globalOnly, alertEvent, officialSignalEvent };
 }
 
 export function parseTiboSayStatus(data: unknown, nowIso: string): {
@@ -189,6 +352,14 @@ export function parseTiboSayStatus(data: unknown, nowIso: string): {
     const cls: EventClassification = scheduled
       ? (isBanked ? "bankedResetAnnounced" : "officialAnnouncement")
       : (isBanked ? "bankedResetAvailable" : "resetConfirmed");
+    const summary = sanitizeText(item.text ?? "Reset reported by tibosay.com");
+    const timing = scheduled
+      ? resolveAnnouncementTiming({
+          text: summary,
+          postTimestampIso: ts,
+          providerDeadlineIso: typeof item.scheduled_for === "string" ? item.scheduled_for : null,
+        })
+      : null;
     events.push({
       canonicalId: makeCanonicalId(postId, isBanked ? "banked" : "regular", ts),
       originalPostId: postId,
@@ -200,9 +371,13 @@ export function parseTiboSayStatus(data: unknown, nowIso: string): {
       classification: cls,
       resetType: isBanked ? "banked" : "regular",
       announcementStatus: String(item.status ?? (scheduled ? "announced" : "completed")),
-      summary: sanitizeText(item.text ?? "Reset reported by tibosay.com"),
+      summary,
       author: item.source?.author ? `@${String(item.source.author).replace(/^@/, "")}` : "@thsottiaux",
-      expectedDeadline: typeof item.scheduled_for === "string" ? item.scheduled_for : null,
+      expectedDeadline: timing?.expirationDeadline ?? (typeof item.scheduled_for === "string" ? item.scheduled_for : null),
+      timingPrecision: timing?.precision ?? null,
+      scheduledTime: timing?.scheduledTime ?? null,
+      expectedDateLabel: timing?.expectedDateLabel ?? null,
+      expectedWindowLabel: timing?.expectedWindowLabel ?? null,
       bankedExpiration: null,
       disagreement: null,
     });
@@ -393,7 +568,7 @@ export async function fetchCodexReset(prev: ProviderStateRecord | undefined, use
     primaryForecast: parsed.primary,
     globalOnlyForecast: parsed.globalOnly,
     secondaryForecast: null,
-    events: parsed.alertEvent ? [parsed.alertEvent] : [],
+    events: [parsed.officialSignalEvent, parsed.alertEvent].filter((e): e is ResetEvent => e !== null),
     signals: [],
   };
 }

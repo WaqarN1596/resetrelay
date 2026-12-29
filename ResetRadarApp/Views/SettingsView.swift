@@ -3,6 +3,12 @@ import ResetRadarCore
 
 struct SettingsView: View {
     @ObservedObject var controller: RadarController
+    @ObservedObject private var notifications: NotificationManager
+
+    init(controller: RadarController) {
+        self.controller = controller
+        self._notifications = ObservedObject(wrappedValue: controller.notifications)
+    }
 
     var body: some View {
         ScrollView {
@@ -72,6 +78,64 @@ struct SettingsView: View {
                 groupSection("Notifications") {
                     Toggle("Enable notifications", isOn: binding(\.notificationsEnabled))
                         .font(.caption)
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Text("macOS permission:")
+                                .foregroundColor(.secondary)
+                            Text(notifications.authorizationStatusLabel)
+                                .foregroundColor(notifications.isAuthorized ? .green : .red)
+                            Spacer()
+                            if notifications.isAuthorized {
+                                Text(notifications.alertStyleLabel)
+                                    .foregroundColor(notifications.alertStyle == .alert ? .green : .orange)
+                            }
+                        }
+                        .font(.caption2)
+
+                        if notifications.authorizationStatus == .denied {
+                            Text("Notifications are blocked in macOS System Settings. Enable them for ResetRelay to receive reset alerts.")
+                                .font(.caption2)
+                                .foregroundColor(.red)
+                                .fixedSize(horizontal: false, vertical: true)
+                        } else if notifications.isAuthorized && notifications.alertStyle != .alert {
+                            Text("Tip: Switch ResetRelay from Banners to Alerts in System Settings so important resets stay on screen until you dismiss them.")
+                                .font(.caption2)
+                                .foregroundColor(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+
+                        if let status = notifications.lastSubmissionStatus {
+                            Text(status)
+                                .font(.caption2)
+                                .foregroundColor(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        if let err = notifications.lastDeliveryError {
+                            Text("Last error: \(err)")
+                                .font(.caption2)
+                                .foregroundColor(.red)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+
+                        HStack(spacing: 6) {
+                            Button("Send Test") {
+                                controller.sendTestNativeNotification()
+                            }
+                            .controlSize(.small)
+
+                            Button("Notification Settings…") {
+                                notifications.openSystemNotificationSettings()
+                            }
+                            .controlSize(.small)
+                        }
+                        .padding(.top, 2)
+                    }
+                    .padding(7)
+                    .background(Color.secondary.opacity(0.08))
+                    .cornerRadius(6)
+                    .onAppear { notifications.refreshSettings() }
+
                     if controller.preferences.notificationsEnabled {
                         ForEach(NotificationCategory.allCases) { cat in
                             Toggle(cat.displayName, isOn: Binding(

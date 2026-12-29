@@ -579,4 +579,45 @@ describe("pairing, auth, subscriptions, and baseline poll suppression", () => {
     expect(r3.notified).toBe(false);
     expect(ntfyCalls).toHaveLength(1);
   });
+
+  it("matches Mac rules: official_signal overrides forecast with dateOnly timing (no midnight countdown)", () => {
+    const sample = {
+      mode: "announced",
+      updated_at: "2026-12-29T04:24:49Z",
+      confidence: "medium",
+      probabilities: { rounded_24h: 11, rounded_48h: 21 },
+      reset_outlook: {
+        scope: "global_or_new_banked",
+        updated_at: "2026-12-29T04:24:49Z",
+        confidence: "medium",
+        probabilities: { rounded_24h: 44, rounded_48h: 69 },
+      },
+      official_signal: {
+        tweet_id: "2137714741552595054",
+        summary: "We will reset again tomorrow",
+        at: "2026-12-29T00:58:05Z",
+        url: "https://x.com/thsottiaux/status/2137714741552595054",
+        signal_type: "dated_commitment",
+        window: { label: "end of Tuesday", end_at: "2026-12-30T07:59:59Z", time_zone: "America/Los_Angeles", target_at: "2026-12-30T07:59:59Z" },
+      },
+    };
+    const parsed = parseCodexResetForecast(sample, "2026-12-29T04:25:00Z");
+    expect(parsed.officialSignalEvent?.timingPrecision).toBe("dateOnly");
+    expect(parsed.officialSignalEvent?.scheduledTime).toBeNull();
+    expect(parsed.officialSignalEvent?.expectedDateLabel).toBe("Dec 29");
+    const snap = buildSnapshot({
+      relayVersion: "0.6.0-b",
+      nowIso: "2026-12-29T04:25:00Z",
+      previousState: "idle",
+      primaryForecast: parsed.primary,
+      globalOnlyForecast: parsed.globalOnly,
+      secondaryForecasts: [],
+      events: parsed.officialSignalEvent ? [parsed.officialSignalEvent] : [],
+      sources: [],
+      prefs: DEFAULT_PREFERENCES,
+    });
+    expect(snap.state).toBe("announced");
+    expect(snap.primaryForecast?.probability24h).toBeCloseTo(0.44);
+    expect(snap.primaryForecast?.probability48h).toBeCloseTo(0.69);
+  });
 });

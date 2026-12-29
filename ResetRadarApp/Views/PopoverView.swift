@@ -141,6 +141,13 @@ struct PopoverView: View {
     private var statusHeader: some View {
         let state = controller.snapshot.state
         let tint = Color(nsColor: RadarIconRenderer.color(for: state))
+        let activeTiming = controller.snapshot.activeEvent?.resolvedTiming()
+        let headlineText: String = {
+            if let activeTiming, state == .announced || state == .rollingOut {
+                return activeTiming.headline(for: state)
+            }
+            return state.headline
+        }()
 
         return HStack(alignment: .center, spacing: 8) {
             Image(nsImage: RadarIconRenderer.image(for: state, size: 22))
@@ -148,7 +155,7 @@ struct PopoverView: View {
 
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 6) {
-                    Text(state.headline)
+                    Text(headlineText)
                         .font(.system(size: 13.5, weight: .semibold))
                         .foregroundColor(.primary)
 
@@ -164,9 +171,8 @@ struct PopoverView: View {
                 }
 
                 if let active = controller.snapshot.activeEvent {
-                    if let deadline = active.expectedDeadline, deadline > Date() {
-                        let kind = active.deadlineKind?.label ?? "Deadline"
-                        Text("\(kind): \(DateParsing.localShortTimeString(deadline)) (\(DateParsing.relativeString(from: deadline)))")
+                    if state == .announced, let sub = activeTiming?.subtitle() {
+                        Text(sub)
                             .font(.caption2)
                             .foregroundColor(.secondary)
                     } else if let expiry = active.bankedExpiration, expiry > Date() {

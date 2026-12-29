@@ -19,6 +19,8 @@ export type EventClassification =
 
 export type ResetType = "regular" | "banked" | "limitChange" | "unknown";
 
+export type TimingPrecision = "exactTime" | "dateOnly" | "approximateWindow" | "unspecified";
+
 export type ForecastScope = "global_or_new_banked" | "global_only" | "provider_estimate";
 
 export type ResetState =
@@ -53,6 +55,10 @@ export interface ResetEvent {
   summary: string;
   author: string | null;
   expectedDeadline: string | null;
+  timingPrecision?: TimingPrecision | null;
+  scheduledTime?: string | null;
+  expectedDateLabel?: string | null;
+  expectedWindowLabel?: string | null;
   bankedExpiration: string | null;
   disagreement: string | null;
 }

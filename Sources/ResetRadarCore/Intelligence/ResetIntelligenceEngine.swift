@@ -26,9 +26,10 @@ public struct ResetIntelligenceEngine {
         }
 
         let dedup = EventDeduplicator.deduplicate(combinedEvents)
-        let dedupSignals = EventDeduplicator.deduplicateSignals(
-            allSignals.isEmpty ? (previousSnapshot?.latestSignal.map { [$0] } ?? []) : allSignals
-        )
+        // Always merge newly fetched signals with previous latestSignal so a partial provider
+        // refresh never drops a newer authoritative signal (or lets an older one override a newer one).
+        let candidateSignals = allSignals + (previousSnapshot?.latestSignal.map { [$0] } ?? [])
+        let dedupSignals = EventDeduplicator.deduplicateSignals(candidateSignals)
 
         // Primary forecast comes strictly from codex-reset.com (preferring reset_outlook), never blindly averaged.
         let crResult = results.first(where: { $0.provider == .codexReset && $0.forecast != nil })

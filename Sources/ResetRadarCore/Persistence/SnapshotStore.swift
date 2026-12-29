@@ -87,18 +87,38 @@ public final class SnapshotStore: Sendable {
 
 /// Pure notification-suppression helper shared by app & unit tests.
 public enum NotificationPolicy {
+    public static func maxNotificationAge(for state: ResetState) -> TimeInterval? {
+        switch state {
+        case .confirmed: return 24 * 3600
+        case .rollingOut: return 6 * 3600
+        case .announced, .bankedAvailable: return 36 * 3600
+        case .officialHint: return 18 * 3600
+        case .highLikelihood, .idle, .stale: return nil
+        }
+    }
+
     public static func shouldNotify(
         state: ResetState,
         activeEvent: ResetEvent?,
         snapshot: ResetSnapshot,
         hasCompletedInitialSync: Bool,
         notifiedKeys: Set<String>,
-        preferences: UserPreferences
+        preferences: UserPreferences,
+        now: Date? = nil
     ) -> (notify: Bool, dedupKey: String?) {
         // Never notify on initial launch historical backfill
         guard hasCompletedInitialSync else { return (false, nil) }
         guard let category = state.notificationCategory else { return (false, nil) }
         guard preferences.isNotificationEnabled(category) else { return (false, nil) }
+
+        // Avoid flooding users with outdated historical events on wake or restart,
+        // while always delivering legitimate missed resets/announcements within the window.
+        let referenceNow = now ?? snapshot.generatedAt
+        if let event = activeEvent, let maxAge = maxNotificationAge(for: state) {
+            if referenceNow.timeIntervalSince(event.eventTimestamp) > maxAge {
+                return (false, nil)
+            }
+        }
 
         // Suppress alert if event explicitly excludes the user's selected plan
         if let event = activeEvent, event.explicitlyExcludes(plan: preferences.selectedPlan) {

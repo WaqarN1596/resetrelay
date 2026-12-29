@@ -29,7 +29,7 @@ const HEADLINES: Record<ResetState, string> = {
   highLikelihood: "High reset likelihood",
   officialHint: "Tibo hinted at a reset",
   announced: "Reset officially announced",
-  rollingOut: "Reset rolling out",
+  rollingOut: "Reset rollout in progress",
   confirmed: "Reset reported",
   bankedAvailable: "Banked reset available",
   stale: "Data stale or offline",
@@ -121,9 +121,10 @@ export function evaluateState(params: {
 
   const announced = events.find((e) => {
     if (e.classification !== "officialAnnouncement") return false;
-    if (e.expectedDeadline && Date.parse(e.expectedDeadline) > nowMs) return true;
     const ms = Date.parse(e.eventTimestamp);
-    return nowMs - ms <= 36 * 3600_000 && ms > lastConfirmedMs;
+    if (ms <= lastConfirmedMs) return false; // fulfilled / superseded
+    if (e.expectedDeadline) return nowMs <= Date.parse(e.expectedDeadline);
+    return nowMs - ms <= 36 * 3600_000;
   });
   if (announced) return { state: "announced", activeEvent: announced, lastConfirmedReset: lastConfirmed, latestSignal };
 
@@ -178,6 +179,18 @@ export function notificationForState(snapshot: RelaySnapshot, prefs: RelayPrefer
 
   const ev = snapshot.activeEvent;
   if (!ev) return null;
+
+  // Enforce recency bounds matching Mac NotificationPolicy (no stale flood on recovery)
+  const ageMs = Date.parse(snapshot.generatedAt) - Date.parse(ev.eventTimestamp);
+  const maxAgeMs: Partial<Record<NotificationCategory, number>> = {
+    confirmed: 24 * 3600_000,
+    rollingOut: 6 * 3600_000,
+    officialAnnouncement: 36 * 3600_000,
+    bankedReset: 36 * 3600_000,
+    officialHint: 18 * 3600_000,
+  };
+  const limit = maxAgeMs[category];
+  if (limit !== undefined && ageMs > limit) return null;
 
   const titles: Record<NotificationCategory, string> = {
     highLikelihood: "High Reset Likelihood",

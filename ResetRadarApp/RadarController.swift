@@ -77,6 +77,10 @@ final class RadarController: ObservableObject {
     private var lastPersonalFetchAt: Date?
     private var pollTimer: Timer?
     private var redemptionDeadlineTimer: Timer?
+    private var countdownTimer: Timer?
+    private var wakeRetryTimer: Timer?
+    private var wakeRetryAttempt: Int = 0
+    private var failedNotificationCooldowns: [String: Date] = [:]
     private var activeTask: Task<Void, Never>?
     private var personalTask: Task<Void, Never>?
 
@@ -121,8 +125,15 @@ final class RadarController: ObservableObject {
     }
 
     func start() {
+        notifications.onAuthorizationBecameAvailable = { [weak self] in
+            Task { @MainActor in
+                self?.failedNotificationCooldowns.removeAll()
+                await self?.deliverPublicNotificationIfEligible(for: self?.snapshot)
+            }
+        }
         notifications.requestAuthorizationIfNeeded()
         onStateUpdated?(snapshot)
+        updateCountdownTimerIfNeeded()
         scheduleRefresh(includeHistory: true)
         if preferences.personalIntegrationEnabled {
             refreshPersonalAccount(force: false)
@@ -135,17 +146,43 @@ final class RadarController: ObservableObject {
         pollTimer = nil
         redemptionDeadlineTimer?.invalidate()
         redemptionDeadlineTimer = nil
+        countdownTimer?.invalidate()
+        countdownTimer = nil
+        wakeRetryTimer?.invalidate()
+        wakeRetryTimer = nil
         activeTask?.cancel()
         personalTask?.cancel()
     }
 
     func handleSystemWake() {
         guard !isSimulating else { return }
-        scheduleRefresh(includeHistory: false)
+        notifications.refreshSettings()
+        wakeRetryTimer?.invalidate()
+        wakeRetryTimer = nil
+        wakeRetryAttempt = 0
+        // Clear transient offline wake backoffs (keep HTTP 429 rate-limit windows intact)
+        let now = Date()
+        for pid in ProviderID.allCases {
+            if let status = providerStatuses[pid], status.lastHTTPStatus != 429 {
+                var cleared = status
+                cleared.retryAfterUntil = nil
+                providerStatuses[pid] = cleared
+            }
+            if let last = lastProviderFetchAttempt[pid], now.timeIntervalSince(last) >= pid.minimumPollInterval {
+                lastProviderFetchAttempt[pid] = nil
+            }
+        }
+        scheduleRefresh(includeHistory: false, isWakeRecovery: true)
         if preferences.personalIntegrationEnabled {
             refreshPersonalAccount(force: false)
         }
         rescheduleTimer()
+    }
+
+    func sendTestNativeNotification() {
+        Task { @MainActor in
+            _ = await notifications.sendTestNotification()
+        }
     }
 
     func manualRefresh() {
@@ -177,120 +214,128 @@ final class RadarController: ObservableObject {
                 await client.fetchPersonalSnapshot(customExecutablePath: customPath, now: now)
             }.value
 
-            await MainActor.run {
-                guard let self, !Task.isCancelled else { return }
-                defer {
-                    self.isRefreshingPersonal = false
-                    self.personalTask = nil
-                }
-                guard self.preferences.personalIntegrationEnabled else { return }
+            guard let self, !Task.isCancelled else { return }
+            defer {
+                self.isRefreshingPersonal = false
+                self.personalTask = nil
+            }
+            guard self.preferences.personalIntegrationEnabled else { return }
 
-                let detected = PersonalResetDetector.detect(
-                    previous: prevSnap,
-                    current: nextSnap,
-                    recentPublicEvents: publicEvents,
-                    now: now
-                )
+            let detected = PersonalResetDetector.detect(
+                previous: prevSnap,
+                current: nextSnap,
+                recentPublicEvents: publicEvents,
+                now: now
+            )
 
-                var changed = !self.personalSnapshot.isSemanticallyEqual(to: nextSnap)
-                self.personalSnapshot = nextSnap
+            var changed = !self.personalSnapshot.isSemanticallyEqual(to: nextSnap)
+            self.personalSnapshot = nextSnap
 
-                if !detected.isEmpty {
-                    for ev in detected {
-                        self.personalResetEvents.insert(ev, at: 0)
-                        if self.preferences.personalResetNotificationsEnabled && ev.classification.shouldNotifyUser {
-                            let key = "personal:\(ev.id)"
-                            if !self.persisted.notifiedKeys.contains(key) {
+            if !detected.isEmpty {
+                for ev in detected {
+                    self.personalResetEvents.insert(ev, at: 0)
+                    if self.preferences.personalResetNotificationsEnabled && ev.classification.shouldNotifyUser {
+                        let key = "personal:\(ev.id)"
+                        if !self.persisted.notifiedKeys.contains(key) && self.canAttemptNotification(key: key) {
+                            let res = await self.notifications.sendPersonalResetNotification(event: ev)
+                            if res.submitted {
                                 self.persisted.notifiedKeys.insert(key)
-                                self.notifications.sendPersonalResetNotification(event: ev)
-                                if self.preferences.phoneNotificationsEnabled && self.preferences.phoneNotifyPersonalResets {
-                                    let server = self.preferences.ntfyServerURL
-                                    let topic = self.preferences.ntfyTopic
-                                    let token = self.ntfyBearerToken.isEmpty ? nil : self.ntfyBearerToken
-                                    let allowLocal = self.preferences.allowInsecureLocalNtfy
-                                    Task.detached(priority: .utility) {
-                                        _ = await PhoneNotificationSender.send(
-                                            serverURL: server,
-                                            topic: topic,
-                                            bearerToken: token,
-                                            title: "ResetRelay — \(ev.classification.displayName)",
-                                            message: ev.summary,
-                                            clickURL: "https://chatgpt.com/codex/settings/usage",
-                                            allowInsecureLocal: allowLocal
-                                        )
-                                    }
+                                self.failedNotificationCooldowns.removeValue(forKey: key)
+                            } else {
+                                self.recordNotificationFailure(key: key)
+                            }
+                            if self.preferences.phoneNotificationsEnabled && self.preferences.phoneNotifyPersonalResets {
+                                let server = self.preferences.ntfyServerURL
+                                let topic = self.preferences.ntfyTopic
+                                let token = self.ntfyBearerToken.isEmpty ? nil : self.ntfyBearerToken
+                                let allowLocal = self.preferences.allowInsecureLocalNtfy
+                                Task.detached(priority: .utility) {
+                                    _ = await PhoneNotificationSender.send(
+                                        serverURL: server,
+                                        topic: topic,
+                                        bearerToken: token,
+                                        title: "ResetRelay — \(ev.classification.displayName)",
+                                        message: ev.summary,
+                                        clickURL: "https://chatgpt.com/codex/settings/usage",
+                                        allowInsecureLocal: allowLocal
+                                    )
                                 }
                             }
                         }
                     }
-                    if self.personalResetEvents.count > 50 {
-                        self.personalResetEvents = Array(self.personalResetEvents.prefix(50))
-                    }
-                    changed = true
                 }
+                if self.personalResetEvents.count > 50 {
+                    self.personalResetEvents = Array(self.personalResetEvents.prefix(50))
+                }
+                changed = true
+            }
 
-                // Evaluate banked reset expiration reminders (native always; phone skipped if already advance-scheduled!)
-                if self.preferences.bankedExpiryRemindersEnabled {
-                    let dueReminders = BankedResetManager.selectDueReminders(
-                        snapshot: nextSnap,
-                        enabledIntervalsMinutes: self.preferences.enabledExpiryReminderIntervals,
-                        alreadySentKeys: self.persisted.sentExpiryReminderKeys,
-                        now: now
+            // Evaluate banked reset expiration reminders (native always; phone skipped if already advance-scheduled!)
+            if self.preferences.bankedExpiryRemindersEnabled {
+                let dueReminders = BankedResetManager.selectDueReminders(
+                    snapshot: nextSnap,
+                    enabledIntervalsMinutes: self.preferences.enabledExpiryReminderIntervals,
+                    alreadySentKeys: self.persisted.sentExpiryReminderKeys,
+                    now: now
+                )
+                for candidate in dueReminders {
+                    if self.canAttemptNotification(key: candidate.dedupKey) {
+                        let res = await self.notifications.sendBankedExpiryNotification(candidate: candidate)
+                        if res.submitted {
+                            self.persisted.sentExpiryReminderKeys.insert(candidate.dedupKey)
+                            self.failedNotificationCooldowns.removeValue(forKey: candidate.dedupKey)
+                            changed = true
+                        } else {
+                            self.recordNotificationFailure(key: candidate.dedupKey)
+                        }
+                    }
+
+                    let creditKey = ScheduledPhoneReminderEngine.localCreditKey(
+                        accountKey: candidate.accountKey,
+                        creditID: candidate.creditID
                     )
-                    for candidate in dueReminders {
-                        self.persisted.sentExpiryReminderKeys.insert(candidate.dedupKey)
-                        self.notifications.sendBankedExpiryNotification(candidate: candidate)
-
-                        let creditKey = ScheduledPhoneReminderEngine.localCreditKey(
-                            accountKey: candidate.accountKey,
-                            creditID: candidate.creditID
-                        )
-                        let alreadyScheduledRemotely = self.persisted.scheduledPhoneReminders.contains {
-                            $0.id == "\(creditKey):\(candidate.interval.rawValue)" && $0.status == .scheduled
-                        }
-
-                        if self.preferences.phoneNotificationsEnabled &&
-                           self.preferences.phoneNotifyBankedExpiry &&
-                           !alreadyScheduledRemotely {
-                            let server = self.preferences.ntfyServerURL
-                            let topic = self.preferences.ntfyTopic
-                            let token = self.ntfyBearerToken.isEmpty ? nil : self.ntfyBearerToken
-                            let allowLocal = self.preferences.allowInsecureLocalNtfy
-                            Task.detached(priority: .utility) {
-                                _ = await PhoneNotificationSender.send(
-                                    serverURL: server,
-                                    topic: topic,
-                                    bearerToken: token,
-                                    title: candidate.title,
-                                    message: candidate.body,
-                                    clickURL: "https://chatgpt.com/codex/settings/usage",
-                                    allowInsecureLocal: allowLocal
-                                )
-                            }
-                        }
-                        changed = true
+                    let alreadyScheduledRemotely = self.persisted.scheduledPhoneReminders.contains {
+                        $0.id == "\(creditKey):\(candidate.interval.rawValue)" && $0.status == .scheduled
                     }
-                }
 
-                // Reconcile advance-scheduled ntfy banked-expiry reminders (no extra polling!)
-                self.reconcileScheduledPhoneReminders(for: nextSnap)
-
-                if changed {
-                    self.persisted.personalSnapshot = nextSnap
-                    self.persisted.personalResetEvents = self.personalResetEvents
-                    self.trimPersistedKeys()
-                    self.store.save(self.persisted)
-                }
-
-                // Schedule a one-shot deadline timer independent of ordinary polling intervals
-                // so short lead times (such as 5 minutes) are never missed.
-                self.scheduleRedemptionDeadlineTimer(for: nextSnap)
-
-                // Evaluate optional, explicitly authorized automatic banked reset redemption.
-                Task { @MainActor in
-                    await self.evaluateAutoRedemptionIfNeeded(firstSnapshot: prevSnap, latestSnapshot: nextSnap)
+                    if self.preferences.phoneNotificationsEnabled &&
+                       self.preferences.phoneNotifyBankedExpiry &&
+                       !alreadyScheduledRemotely {
+                        let server = self.preferences.ntfyServerURL
+                        let topic = self.preferences.ntfyTopic
+                        let token = self.ntfyBearerToken.isEmpty ? nil : self.ntfyBearerToken
+                        let allowLocal = self.preferences.allowInsecureLocalNtfy
+                        Task.detached(priority: .utility) {
+                            _ = await PhoneNotificationSender.send(
+                                serverURL: server,
+                                topic: topic,
+                                bearerToken: token,
+                                title: candidate.title,
+                                message: candidate.body,
+                                clickURL: "https://chatgpt.com/codex/settings/usage",
+                                allowInsecureLocal: allowLocal
+                            )
+                        }
+                    }
                 }
             }
+
+            // Reconcile advance-scheduled ntfy banked-expiry reminders (no extra polling!)
+            self.reconcileScheduledPhoneReminders(for: nextSnap)
+
+            if changed {
+                self.persisted.personalSnapshot = nextSnap
+                self.persisted.personalResetEvents = self.personalResetEvents
+                self.trimPersistedKeys()
+                self.store.save(self.persisted)
+            }
+
+            // Schedule a one-shot deadline timer independent of ordinary polling intervals
+            // so short lead times (such as 5 minutes) are never missed.
+            self.scheduleRedemptionDeadlineTimer(for: nextSnap)
+
+            // Evaluate optional, explicitly authorized automatic banked reset redemption.
+            await self.evaluateAutoRedemptionIfNeeded(firstSnapshot: prevSnap, latestSnapshot: nextSnap)
         }
     }
 
@@ -428,7 +473,7 @@ final class RadarController: ObservableObject {
         upsertLedgerRecord(record)
 
         if preferences.autoRedemptionNotificationsEnabled {
-            notifications.sendAutoRedemptionNotification(outcome: result.outcome, message: result.message)
+            _ = await notifications.sendAutoRedemptionNotification(outcome: result.outcome, message: result.message)
         }
         if preferences.phoneNotificationsEnabled && preferences.phoneNotifyAutoRedemption {
             let server = preferences.ntfyServerURL
@@ -663,12 +708,14 @@ final class RadarController: ObservableObject {
         snapshot = sim
         onStateUpdated?(sim)
         if notify, state.notificationCategory != nil {
-            notifications.sendNotification(
-                state: state,
-                snapshot: sim,
-                sourceURL: sim.activeEvent?.sourceURL,
-                isSimulated: true
-            )
+            Task { @MainActor in
+                _ = await notifications.sendNotification(
+                    state: state,
+                    snapshot: sim,
+                    sourceURL: sim.activeEvent?.sourceURL,
+                    isSimulated: true
+                )
+            }
         }
     }
 
@@ -707,19 +754,108 @@ final class RadarController: ObservableObject {
         }
     }
 
-    private func scheduleRefresh(includeHistory: Bool) {
+    private func scheduleRefresh(includeHistory: Bool, isWakeRecovery: Bool = false) {
         guard !isSimulating else { return }
         guard activeTask == nil else { return } // prevent overlapping cycles
 
         activeTask = Task { [weak self] in
-            await self?.performRefresh(requestHistory: includeHistory)
+            await self?.performRefresh(requestHistory: includeHistory, isWakeRecovery: isWakeRecovery)
             await MainActor.run {
                 self?.activeTask = nil
             }
         }
     }
 
-    private func performRefresh(requestHistory: Bool) async {
+    private func canAttemptNotification(key: String, now: Date = Date()) -> Bool {
+        if let until = failedNotificationCooldowns[key], until > now {
+            return false
+        }
+        return true
+    }
+
+    private func recordNotificationFailure(key: String, now: Date = Date()) {
+        // Keep eligibility intact for future recovery while avoiding spam every poll cycle
+        failedNotificationCooldowns[key] = now.addingTimeInterval(300)
+    }
+
+    private func deliverPublicNotificationIfEligible(for target: ResetSnapshot?, now: Date = Date()) async -> Bool {
+        guard let target else { return false }
+        let decision = NotificationPolicy.shouldNotify(
+            state: target.state,
+            activeEvent: target.activeEvent,
+            snapshot: target,
+            hasCompletedInitialSync: persisted.hasCompletedInitialSync,
+            notifiedKeys: persisted.notifiedKeys,
+            preferences: preferences,
+            now: now
+        )
+        guard decision.notify, let key = decision.dedupKey else { return false }
+        guard canAttemptNotification(key: key, now: now) else { return false }
+
+        let result = await notifications.sendNotification(
+            state: target.state,
+            snapshot: target,
+            sourceURL: target.activeEvent?.sourceURL,
+            identifier: "resetrelay-\(key)"
+        )
+        if result.submitted {
+            persisted.notifiedKeys.insert(key)
+            failedNotificationCooldowns.removeValue(forKey: key)
+            trimPersistedKeys()
+            store.save(persisted)
+        } else {
+            recordNotificationFailure(key: key, now: now)
+        }
+
+        if let cat = target.state.notificationCategory,
+           preferences.isPhoneNotificationEnabled(cat) {
+            let copy = notifications.notificationContent(for: target.state, snapshot: target)
+            let server = preferences.ntfyServerURL
+            let topic = preferences.ntfyTopic
+            let token = ntfyBearerToken
+            let clickURL = target.activeEvent?.sourceURL
+            let allowLocal = preferences.allowInsecureLocalNtfy
+            Task.detached(priority: .utility) {
+                _ = await PhoneNotificationSender.send(
+                    serverURL: server,
+                    topic: topic,
+                    bearerToken: token.isEmpty ? nil : token,
+                    title: copy.title,
+                    message: copy.body,
+                    clickURL: clickURL,
+                    allowInsecureLocal: allowLocal
+                )
+            }
+        }
+        return result.submitted
+    }
+
+    private func updateCountdownTimerIfNeeded() {
+        countdownTimer?.invalidate()
+        countdownTimer = nil
+        guard snapshot.state == .announced,
+              let active = snapshot.activeEvent else { return }
+        let timing = active.resolvedTiming()
+        guard timing.precision == .exactTime,
+              let target = timing.scheduledAt,
+              target > Date() else { return }
+
+        let timer = Timer(timeInterval: 60, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                guard let self else { return }
+                self.onStateUpdated?(self.snapshot)
+                if Date() >= target {
+                    self.countdownTimer?.invalidate()
+                    self.countdownTimer = nil
+                }
+            }
+        }
+        timer.tolerance = 10
+        RunLoop.main.add(timer, forMode: .common)
+        countdownTimer = timer
+    }
+
+    private func performRefresh(requestHistory: Bool, isWakeRecovery: Bool = false) async {
         isRefreshing = true
         defer { isRefreshing = false }
 
@@ -770,6 +906,7 @@ final class RadarController: ObservableObject {
 
         var anyContentChanged = false
         var anyFullHistoryFetched = false
+        var anySucceeded = false
 
         for (pid, outcome) in outcomes {
             lastProviderFetchAttempt[pid] = now
@@ -778,6 +915,7 @@ final class RadarController: ObservableObject {
 
             switch outcome {
             case .success(let res):
+                anySucceeded = true
                 if !res.contentUnchanged {
                     lastProviderResults[pid] = res
                     anyContentChanged = true
@@ -826,11 +964,39 @@ final class RadarController: ObservableObject {
             lastFullHistoryFetchAt = now
         }
 
+        // Handle wake without immediate internet connection: schedule up to 2 short
+        // bounded retries (20s, 60s) rather than waiting an entire idle interval.
+        if isWakeRecovery && !anySucceeded && wakeRetryAttempt < 2 {
+            let delay: TimeInterval = wakeRetryAttempt == 0 ? 20 : 60
+            wakeRetryAttempt += 1
+            wakeRetryTimer?.invalidate()
+            let retryTimer = Timer(timeInterval: delay, repeats: false) { [weak self] _ in
+                Task { @MainActor in
+                    guard let self else { return }
+                    for pid in ProviderID.allCases where self.providerStatuses[pid]?.lastHTTPStatus != 429 {
+                        self.providerStatuses[pid]?.retryAfterUntil = nil
+                        self.lastProviderFetchAttempt[pid] = nil
+                    }
+                    self.scheduleRefresh(includeHistory: false, isWakeRecovery: true)
+                }
+            }
+            retryTimer.tolerance = 5
+            RunLoop.main.add(retryTimer, forMode: .common)
+            wakeRetryTimer = retryTimer
+        } else if anySucceeded {
+            wakeRetryAttempt = 0
+            wakeRetryTimer?.invalidate()
+            wakeRetryTimer = nil
+        }
+
         let allStatuses = ProviderID.allCases.compactMap { providerStatuses[$0] }
 
-        // Skip engine recomputation and disk write if every response was unchanged & healthy.
+        // Skip engine recomputation and disk write if every response was unchanged & healthy
+        // (unless we still have an eligible unnotified event waiting for retry/recovery).
         if !anyContentChanged && persisted.hasCompletedInitialSync {
             snapshot.sourceStatuses = allStatuses
+            _ = await deliverPublicNotificationIfEligible(for: snapshot, now: now)
+            updateCountdownTimerIfNeeded()
             return
         }
 
@@ -859,42 +1025,8 @@ final class RadarController: ObservableObject {
             )
         }.value
 
-        let decision = NotificationPolicy.shouldNotify(
-            state: newSnapshot.state,
-            activeEvent: newSnapshot.activeEvent,
-            snapshot: newSnapshot,
-            hasCompletedInitialSync: persisted.hasCompletedInitialSync,
-            notifiedKeys: persisted.notifiedKeys,
-            preferences: preferences
-        )
-        var shouldPersist = false
-        if decision.notify, let key = decision.dedupKey {
-            persisted.notifiedKeys.insert(key)
-            notifications.sendNotification(
-                state: newSnapshot.state,
-                snapshot: newSnapshot,
-                sourceURL: newSnapshot.activeEvent?.sourceURL
-            )
-            if let cat = newSnapshot.state.notificationCategory,
-               preferences.isPhoneNotificationEnabled(cat) {
-                let copy = notifications.notificationContent(for: newSnapshot.state, snapshot: newSnapshot)
-                let server = preferences.ntfyServerURL
-                let topic = preferences.ntfyTopic
-                let token = ntfyBearerToken
-                let clickURL = newSnapshot.activeEvent?.sourceURL
-                Task.detached(priority: .utility) {
-                    _ = await PhoneNotificationSender.send(
-                        serverURL: server,
-                        topic: topic,
-                        bearerToken: token.isEmpty ? nil : token,
-                        title: copy.title,
-                        message: copy.body,
-                        clickURL: clickURL
-                    )
-                }
-            }
-            shouldPersist = true
-        }
+        let submittedNotif = await deliverPublicNotificationIfEligible(for: newSnapshot, now: now)
+        var shouldPersist = submittedNotif
 
         if !persisted.hasCompletedInitialSync && !resultsToAggregate.isEmpty {
             persisted.hasCompletedInitialSync = true
@@ -918,6 +1050,8 @@ final class RadarController: ObservableObject {
             persisted.snapshot = newSnapshot
             store.save(persisted)
         }
+
+        updateCountdownTimerIfNeeded()
 
         if previousState != newSnapshot.state {
             rescheduleTimer()

@@ -29,7 +29,7 @@
     <key>NSHighResolutionCapable</key>
     <true/>
     <key>NSUserNotificationAlertStyle</key>
-    <string>banner</string>
+    <string>alert</string>
     <key>NSHumanReadableCopyright</key>
     <string>ResetRelay. Data attribution: codex-reset.com, tibosay.com, codex-resets.com, gpt-resets.com.</string>
 </dict>
