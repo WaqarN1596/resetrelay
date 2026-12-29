@@ -72,8 +72,9 @@ Local builds are ad-hoc signed (`Sign to Run Locally`). Before publishing binari
 - **V0.3 (Completed)**: Banked reset expiration management, configurable reminders (`24h`/`6h`/`1h`/`15m`), and compact usage pacing calculator (read-only).
 - **V0.4 (Completed)**: Opt-in automatic banked reset redemption with 8 safety gates, one-shot deadline timer, two-snapshot confirmation, and durable idempotency ledger (`v0.4.0`).
 - **V0.5 (Completed)**: Cross-platform notification architecture research.
-- **V0.6-A (Branch `feature/scheduled-phone-notifications`)**: Simplified `ntfy` personal phone notifications with native QR-code setup and advance-scheduled banked expiry reminders.
-- **V0.6-B/C/D (Planned)**: Optional user-hosted Cloudflare Worker relay + Mobile PWA + Deploy to Cloudflare. See [ROADMAP.md](ROADMAP.md).
+- **V0.6-A (Completed)**: Simplified `ntfy` personal phone notifications with native QR-code setup and advance-scheduled banked expiry reminders (`v0.6.0-a`).
+- **V0.6-B (Branch `feature/self-hosted-cloudflare-relay`)**: Optional self-hosted Cloudflare Worker relay under `relay/` (public reset monitoring, D1 storage, native Web Push VAPID + RFC 8291, optional HTTPS `ntfy`, owner/device pairing primitives). No maintainer-hosted cloud resources are deployed.
+- **V0.6-C/D (Planned)**: Mobile PWA UI, one-click Deploy to Cloudflare, and Mac relay integration. See [ROADMAP.md](ROADMAP.md).
 - **V0.7–V1.0 (Planned)**: Onboarding, polish, validation, signing/notarization, and public release.
 
 ## Known Limitations

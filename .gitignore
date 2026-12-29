@@ -6,3 +6,8 @@ DerivedData/
 .DS_Store
 *.swp
 *~
+node_modules/
+relay/dist/
+relay/.wrangler/
+relay/.dev.vars
+relay/.env

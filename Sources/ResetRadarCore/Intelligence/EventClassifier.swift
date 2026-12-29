@@ -41,7 +41,9 @@ public enum EventClassifier {
         // Official future announcement
         let announcePhrases = [
             "tomorrow there is another", "lands by", "scheduled for", "reset at",
-            "resetting at", "will reset", "another reset tomorrow"
+            "resetting at", "will reset", "another reset tomorrow",
+            "reset tomorrow", "reset today", "reset tonight",
+            "reset sometime", "reset this afternoon", "reset this evening", "reset this morning"
         ]
         if announcePhrases.contains(where: { lower.contains($0) }) {
             return .officialAnnouncement

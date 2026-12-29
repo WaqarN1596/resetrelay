@@ -128,6 +128,11 @@ public struct TiboSayProvider: ResetDataProvider {
             let urlStr = TextSanitizer.safeExternalURL(item.tweetUrl)?.absoluteString
             let postID = TextSanitizer.extractXPostID(from: item.tweetUrl) ?? (id.allSatisfy(\.isNumber) ? id : nil)
             let deadline = DateParsing.parseUTC(item.scheduledForUtc)
+            let timing = AnnouncementTimingResolver.resolve(
+                text: text,
+                postTimestamp: ts,
+                providerDeadline: deadline
+            )
 
             return ResetSignal(
                 id: "ts-radar-\(id)",
@@ -139,7 +144,11 @@ public struct TiboSayProvider: ResetDataProvider {
                 provider: .tiboSay,
                 classification: classification,
                 announcementStatus: annStatus,
-                expectedDeadline: deadline
+                expectedDeadline: timing.expirationDeadline,
+                timingPrecision: timing.precision,
+                scheduledTime: timing.scheduledAt,
+                expectedDateLabel: timing.expectedDateLabel,
+                expectedWindowLabel: timing.expectedWindowLabel
             )
         }
 
@@ -191,6 +200,12 @@ public struct TiboSayProvider: ResetDataProvider {
         let summary = TextSanitizer.clean(item.text ?? "Reset reported by tibosay.com")
         let urlStr = TextSanitizer.safeExternalURL(item.source?.url)?.absoluteString
         let postID = TextSanitizer.extractXPostID(from: urlStr) ?? (id.allSatisfy(\.isNumber) ? id : nil)
+        let timing = AnnouncementTimingResolver.resolve(
+            text: summary,
+            postTimestamp: ts,
+            providerDeadline: scheduledFor
+        )
+        let dk: DeadlineKind? = timing.precision == .exactTime ? .exactTime : (timing.precision == .approximateWindow ? .estimatedWindow : (timing.expirationDeadline != nil ? .deadline : nil))
 
         return ResetEvent(
             id: "ts-\(id)",
@@ -205,7 +220,12 @@ public struct TiboSayProvider: ResetDataProvider {
             evidenceQuality: urlStr != nil ? .primaryOfficial : .providerReported,
             summary: summary,
             author: item.source?.author.map { $0.hasPrefix("@") ? $0 : "@\($0)" } ?? "@thsottiaux",
-            expectedDeadline: scheduledFor
+            expectedDeadline: timing.expirationDeadline,
+            deadlineKind: dk,
+            timingPrecision: timing.precision,
+            scheduledTime: timing.scheduledAt,
+            expectedDateLabel: timing.expectedDateLabel,
+            expectedWindowLabel: timing.expectedWindowLabel
         )
     }
 }

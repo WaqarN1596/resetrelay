@@ -200,6 +200,10 @@ public struct ResetEvent: Codable, Identifiable, Equatable, Sendable {
     public let excludedPlans: [String]
     public let expectedDeadline: Date?
     public let deadlineKind: DeadlineKind?
+    public let timingPrecision: TimingPrecision?
+    public let scheduledTime: Date?
+    public let expectedDateLabel: String?
+    public let expectedWindowLabel: String?
     public let bankedExpiration: Date?
     public let providerDisagreement: String?
 
@@ -221,6 +225,10 @@ public struct ResetEvent: Codable, Identifiable, Equatable, Sendable {
         excludedPlans: [String] = [],
         expectedDeadline: Date? = nil,
         deadlineKind: DeadlineKind? = nil,
+        timingPrecision: TimingPrecision? = nil,
+        scheduledTime: Date? = nil,
+        expectedDateLabel: String? = nil,
+        expectedWindowLabel: String? = nil,
         bankedExpiration: Date? = nil,
         providerDisagreement: String? = nil
     ) {
@@ -241,8 +249,32 @@ public struct ResetEvent: Codable, Identifiable, Equatable, Sendable {
         self.excludedPlans = excludedPlans
         self.expectedDeadline = expectedDeadline
         self.deadlineKind = deadlineKind ?? (expectedDeadline != nil ? .deadline : nil)
+        self.timingPrecision = timingPrecision
+        self.scheduledTime = scheduledTime
+        self.expectedDateLabel = expectedDateLabel
+        self.expectedWindowLabel = expectedWindowLabel
         self.bankedExpiration = bankedExpiration
         self.providerDisagreement = providerDisagreement
+    }
+
+    /// Resolves honest announcement timing for display/menu bar, falling back to text+postTimestamp
+    /// resolution for legacy cached events that predate `timingPrecision`.
+    public func resolvedTiming() -> AnnouncementTiming {
+        if let precision = timingPrecision {
+            return AnnouncementTiming(
+                precision: precision,
+                scheduledAt: precision == .exactTime ? scheduledTime : nil,
+                expectedDate: nil,
+                expectedDateLabel: expectedDateLabel,
+                expectedWindowLabel: expectedWindowLabel,
+                expirationDeadline: expectedDeadline
+            )
+        }
+        return AnnouncementTimingResolver.resolve(
+            text: summary,
+            postTimestamp: eventTimestamp,
+            providerDeadline: expectedDeadline
+        )
     }
 
     /// True if this event explicitly excludes the given plan.
@@ -409,7 +441,8 @@ public struct SignalDisplayState: Equatable, Sendable {
 
         case .officialAnnouncement:
             let hasFutureDeadline = (signal.expectedDeadline ?? .distantPast) > now
-            if hasFutureDeadline || (age <= 36 * 3600 && !isBeforeLastConfirmed) {
+            let futureScheduled = (signal.scheduledTime ?? .distantPast) > now
+            if futureScheduled || hasFutureDeadline || (age <= 36 * 3600 && !isBeforeLastConfirmed) {
                 return SignalDisplayState(label: "Reset announced", tone: .blue)
             }
             return SignalDisplayState(label: "Past reset", tone: .neutral)
@@ -449,6 +482,10 @@ public struct ResetSignal: Codable, Identifiable, Equatable, Sendable {
     public let classification: EventClassification
     public let announcementStatus: AnnouncementStatus
     public let expectedDeadline: Date?
+    public let timingPrecision: TimingPrecision?
+    public let scheduledTime: Date?
+    public let expectedDateLabel: String?
+    public let expectedWindowLabel: String?
 
     public init(
         id: String,
@@ -460,7 +497,11 @@ public struct ResetSignal: Codable, Identifiable, Equatable, Sendable {
         provider: ProviderID,
         classification: EventClassification,
         announcementStatus: AnnouncementStatus = .none,
-        expectedDeadline: Date? = nil
+        expectedDeadline: Date? = nil,
+        timingPrecision: TimingPrecision? = nil,
+        scheduledTime: Date? = nil,
+        expectedDateLabel: String? = nil,
+        expectedWindowLabel: String? = nil
     ) {
         self.id = id
         self.originalPostID = originalPostID
@@ -472,6 +513,21 @@ public struct ResetSignal: Codable, Identifiable, Equatable, Sendable {
         self.classification = classification
         self.announcementStatus = announcementStatus
         self.expectedDeadline = expectedDeadline
+        self.timingPrecision = timingPrecision
+        self.scheduledTime = scheduledTime
+        self.expectedDateLabel = expectedDateLabel
+        self.expectedWindowLabel = expectedWindowLabel
+    }
+
+    public var canonicalIdentity: String {
+        if let postID = originalPostID, !postID.isEmpty {
+            return "x:\(postID)"
+        }
+        if let url = sourceURL, let extracted = TextSanitizer.extractXPostID(from: url) {
+            return "x:\(extracted)"
+        }
+        let bucket = Int(timestamp.timeIntervalSince1970 / 3600)
+        return "signal:\(bucket)"
     }
 }
 

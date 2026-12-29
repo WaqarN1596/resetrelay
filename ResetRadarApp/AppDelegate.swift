@@ -87,8 +87,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if snapshot.hasUnseenReset { return "New" }
             switch snapshot.state {
             case .confirmed: return "Reset"
-            case .rollingOut: return "Live"
-            case .announced: return "Soon"
+            case .rollingOut: return "Rolling out"
+            case .announced:
+                if let active = snapshot.activeEvent {
+                    return active.resolvedTiming().menuBarLabel()
+                }
+                return "Soon"
             case .bankedAvailable: return "Bank"
             case .highLikelihood:
                 return snapshot.primaryForecast?.percent24h.map { "\($0)%" }
@@ -99,7 +103,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func tooltipText(for snapshot: ResetSnapshot) -> String {
-        var lines: [String] = ["ResetRelay — \(snapshot.state.headline)"]
+        let headline: String
+        if let active = snapshot.activeEvent, snapshot.state == .announced || snapshot.state == .rollingOut {
+            headline = active.resolvedTiming().headline(for: snapshot.state)
+        } else {
+            headline = snapshot.state.headline
+        }
+        var lines: [String] = ["ResetRelay — \(headline)"]
+        if let active = snapshot.activeEvent, snapshot.state == .announced,
+           let sub = active.resolvedTiming().subtitle() {
+            lines.append(sub)
+        }
         if let pct = snapshot.primaryForecast?.percent24h {
             let scope = snapshot.primaryForecast?.scope.displayName ?? "Global"
             lines.append("24h forecast: \(pct)% (\(scope), codex-reset.com)")
@@ -123,6 +137,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func showPopover() {
         guard let button = statusItem.button else { return }
+        controller.notifications.refreshSettings()
+        updateStatusItem(for: controller.snapshot)
         NSApp.activate(ignoringOtherApps: true)
         if !popover.isShown {
             popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)

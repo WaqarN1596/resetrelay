@@ -2,7 +2,20 @@
 
 All notable changes to ResetRelay will be documented in this file.
 
-## [0.6.0-a] — Unreleased (`feature/scheduled-phone-notifications`)
+## [0.6.0-b] — Unreleased (`feature/self-hosted-cloudflare-relay`)
+
+### Added
+- Self-contained, zero-runtime-dependency Cloudflare Worker relay under `relay/` for optional user-owned, always-on public Codex reset monitoring.
+- Staggered public provider adapters respecting rate limits, `ETag`/`Last-Modified`, `Retry-After`, bounded UTF-8 response sizes, and identifying `User-Agent`: `codex-reset.com` (dual `reset_outlook` + global-only forecast), `tibosay.com`, `codex-resets.com`, and `gpt-resets.com` RSS (GUID UTC timestamp preference).
+- D1 schema & repository (`relay/migrations/0001_init.sql`, `relay/src/db.ts`) with bounded retention (`events <= 100`, `deliveries <= 200`, `devices <= 10`, `subscriptions <= 10`), timing-precision column persistence, owner/device nullable `device_id` subscriptions, baseline-on-first-poll flood suppression, and retry-safe delivery tracking (dedup key only recorded once at least one channel succeeds).
+- Native Web Crypto Web Push sender (VAPID ES256 JWT + RFC 8291 `aes128gcm`) with per-subscription error isolation and optional disabled-by-default HTTPS-only `ntfy` sender with SSRF protections.
+- Single-use expiring pairing token flow, device revocation, constant-time bearer auth, push-endpoint host allowlist, UTF-8 byte-bounded 16 KB request bodies, `ETag`/`304` on `/api/v1/snapshot`, and per-source freshness on `/api/v1/health`.
+- SPA hosting readiness in `relay/wrangler.jsonc` (`not_found_handling: "single-page-application"`, `run_worker_first: ["/api/*"]`) and minimal `relay/public/index.html` placeholder (V0.6-C PWA reserved) with required `Data: codex-reset.com` attribution.
+- Shared canonical rules documented in `RULES.md` (status precedence, exact vs inferred announcement timing, notification eligibility) mirrored in both Mac and Relay.
+- Mac reliability fixes: ad-hoc signed universal Release builds, `NSUserNotificationAlertStyle = alert`, delivery-confirmed dedup, notification diagnostics in Settings, sleep/wake recovery retries, and date-only `"Expected Dec 29 · Exact time unknown"` rendering (no fake midnight countdowns). Visible native macOS notification delivery personally confirmed by user; comprehensive sleep/wake matrix testing scheduled for V0.9.
+- 71 Swift tests + 21 Vitest relay tests (including official RFC 8291 Section 5 byte-for-byte `aes128gcm` test vector, VAPID ES256 verification, independent per-destination/channel dedup & retry, atomic pairing claim, and CSP/security headers) + `tsc --noEmit` + local D1 migration apply + `wrangler deploy --dry-run` + CI job (`relay-test-and-typecheck`). No cloud resources deployed; production Free-tier CPU and physical mobile Web Push delivery remain unverified.
+
+## [0.6.0-a] — 2026-12-28
 
 ### Added
 - `ROADMAP.md` capturing the local-first three-component architecture (`ResetRelay Mac`, user-hosted `ResetRelay Relay` Cloudflare Worker V0.6-B, `ResetRelay Mobile` PWA V0.6-C, and Deploy to Cloudflare V0.6-D).

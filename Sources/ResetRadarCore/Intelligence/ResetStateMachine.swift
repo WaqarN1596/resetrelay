@@ -82,7 +82,7 @@ public enum ResetStateMachine {
             )
         }
 
-        // Priority 1: Active rollout / propagating event (most recent within 4h, newer than last confirmed)
+        // Priority 1: Active rollout / propagating event (from events OR authoritative signal, newer than last confirmed)
         if let rolloutEvent = ctx.events.first(where: {
             ($0.classification == .resetPropagating || $0.classification == .resetInitiated)
             && now.timeIntervalSince($0.eventTimestamp) <= recentRolloutWindow
@@ -94,6 +94,21 @@ public enum ResetStateMachine {
                 signal: latestSignal,
                 lastConfirmed: lastConfirmed,
                 highlightID: rolloutEvent.canonicalIdentity,
+                expiresAt: now.addingTimeInterval(recentRolloutWindow),
+                plan: ctx.preferences.selectedPlan
+            )
+        }
+        if let rolloutSignal = latestSignal,
+           (rolloutSignal.classification == .resetPropagating || rolloutSignal.classification == .resetInitiated),
+           now.timeIntervalSince(rolloutSignal.timestamp) <= recentRolloutWindow,
+           rolloutSignal.timestamp >= (lastConfirmed?.eventTimestamp ?? .distantPast) {
+            let synthetic = syntheticEvent(from: rolloutSignal, now: now, status: .propagating, resetType: .regular)
+            return output(
+                state: .rollingOut,
+                event: synthetic,
+                signal: rolloutSignal,
+                lastConfirmed: lastConfirmed,
+                highlightID: synthetic.canonicalIdentity,
                 expiresAt: now.addingTimeInterval(recentRolloutWindow),
                 plan: ctx.preferences.selectedPlan
             )
@@ -135,44 +150,67 @@ public enum ResetStateMachine {
             )
         }
 
-        // Priority 4: Official future announcement (deadline in future, or announced within 36h AND newer than last confirmed)
-        if let announcedEvent = ctx.events.first(where: { ev in
+        // Priority 4: Official future announcement (from events OR authoritative signal so header
+        // never contradicts "Latest Tibo Signal" with "Low reset likelihood").
+        // Expired, fulfilled, and superseded announcements are excluded.
+        let lastConfirmedTS = lastConfirmed?.eventTimestamp ?? .distantPast
+        let activeAnnouncedEvent = ctx.events.first { ev in
             guard ev.classification == .officialAnnouncement else { return false }
-            if let deadline = ev.expectedDeadline, deadline > now { return true }
-            let age = now.timeIntervalSince(ev.eventTimestamp)
-            let newerThanLastConfirmed = ev.eventTimestamp > (lastConfirmed?.eventTimestamp ?? .distantPast)
-            return age <= recentAnnouncementWindow && newerThanLastConfirmed
-        }) {
+            guard ev.eventTimestamp > lastConfirmedTS else { return false } // fulfilled/superseded
+            let timing = ev.resolvedTiming()
+            let expiry = timing.expirationDeadline ?? ev.expectedDeadline ?? ev.eventTimestamp.addingTimeInterval(recentAnnouncementWindow)
+            if now <= expiry { return true }
+            return now.timeIntervalSince(ev.eventTimestamp) <= recentAnnouncementWindow && ev.expectedDeadline == nil
+        }
+        if let announcedEvent = activeAnnouncedEvent {
+            let timing = announcedEvent.resolvedTiming()
             return output(
                 state: .announced,
                 event: announcedEvent,
                 signal: latestSignal,
                 lastConfirmed: lastConfirmed,
                 highlightID: announcedEvent.canonicalIdentity,
-                expiresAt: announcedEvent.expectedDeadline ?? announcedEvent.eventTimestamp.addingTimeInterval(recentAnnouncementWindow),
+                expiresAt: timing.expirationDeadline ?? announcedEvent.expectedDeadline ?? announcedEvent.eventTimestamp.addingTimeInterval(recentAnnouncementWindow),
                 plan: ctx.preferences.selectedPlan
             )
+        }
+        if let announcedSignal = latestSignal,
+           announcedSignal.classification == .officialAnnouncement,
+           announcedSignal.timestamp > lastConfirmedTS {
+            let timing = announcedSignal.timingPrecision.map {
+                AnnouncementTiming(
+                    precision: $0,
+                    scheduledAt: $0 == .exactTime ? announcedSignal.scheduledTime : nil,
+                    expectedDateLabel: announcedSignal.expectedDateLabel,
+                    expectedWindowLabel: announcedSignal.expectedWindowLabel,
+                    expirationDeadline: announcedSignal.expectedDeadline
+                )
+            } ?? AnnouncementTimingResolver.resolve(
+                text: announcedSignal.text,
+                postTimestamp: announcedSignal.timestamp,
+                providerDeadline: announcedSignal.expectedDeadline
+            )
+            let expiry = timing.expirationDeadline ?? announcedSignal.expectedDeadline ?? announcedSignal.timestamp.addingTimeInterval(recentAnnouncementWindow)
+            if now <= expiry || (now.timeIntervalSince(announcedSignal.timestamp) <= recentAnnouncementWindow && announcedSignal.expectedDeadline == nil) {
+                let synthetic = syntheticEvent(from: announcedSignal, now: now, status: .announced, resetType: .regular, timing: timing)
+                return output(
+                    state: .announced,
+                    event: synthetic,
+                    signal: announcedSignal,
+                    lastConfirmed: lastConfirmed,
+                    highlightID: synthetic.canonicalIdentity,
+                    expiresAt: expiry,
+                    plan: ctx.preferences.selectedPlan
+                )
+            }
         }
 
         // Priority 5: Official hint/teaser newer than last confirmed reset and within 18h
         if let hintSignal = latestSignal,
            hintSignal.classification == .officialHint,
            now.timeIntervalSince(hintSignal.timestamp) <= recentHintWindow,
-           hintSignal.timestamp > (lastConfirmed?.eventTimestamp ?? .distantPast) {
-            let synthetic = ResetEvent(
-                id: hintSignal.id,
-                originalPostID: hintSignal.originalPostID,
-                sourceURL: hintSignal.sourceURL,
-                provider: hintSignal.provider,
-                eventTimestamp: hintSignal.timestamp,
-                fetchedAt: now,
-                classification: .officialHint,
-                resetType: .regular,
-                announcementStatus: .hinted,
-                evidenceQuality: .primaryOfficial,
-                summary: hintSignal.text,
-                author: hintSignal.author
-            )
+           hintSignal.timestamp > lastConfirmedTS {
+            let synthetic = syntheticEvent(from: hintSignal, now: now, status: .hinted, resetType: .regular)
             return output(
                 state: .officialHint,
                 event: synthetic,
@@ -238,6 +276,42 @@ public enum ResetStateMachine {
             highlightedEventID: highlightID,
             highlightExpiresAt: expiresAt,
             planExcludedWarning: excludedWarning
+        )
+    }
+
+    private static func syntheticEvent(
+        from signal: ResetSignal,
+        now: Date,
+        status: AnnouncementStatus,
+        resetType: ResetType,
+        timing: AnnouncementTiming? = nil
+    ) -> ResetEvent {
+        let dk: DeadlineKind? = timing.flatMap { t in
+            switch t.precision {
+            case .exactTime: return .exactTime
+            case .approximateWindow: return .estimatedWindow
+            case .dateOnly, .unspecified: return t.expirationDeadline != nil ? .deadline : nil
+            }
+        }
+        return ResetEvent(
+            id: signal.id,
+            originalPostID: signal.originalPostID,
+            sourceURL: signal.sourceURL,
+            provider: signal.provider,
+            eventTimestamp: signal.timestamp,
+            fetchedAt: now,
+            classification: signal.classification,
+            resetType: resetType,
+            announcementStatus: status,
+            evidenceQuality: .primaryOfficial,
+            summary: signal.text,
+            author: signal.author,
+            expectedDeadline: timing?.expirationDeadline ?? signal.expectedDeadline,
+            deadlineKind: dk,
+            timingPrecision: timing?.precision ?? signal.timingPrecision,
+            scheduledTime: timing?.scheduledAt ?? signal.scheduledTime,
+            expectedDateLabel: timing?.expectedDateLabel ?? signal.expectedDateLabel,
+            expectedWindowLabel: timing?.expectedWindowLabel ?? signal.expectedWindowLabel
         )
     }
 }

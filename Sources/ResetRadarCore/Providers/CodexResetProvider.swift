@@ -49,6 +49,17 @@ public struct CodexResetProvider: ResetDataProvider {
                 allEvents.insert(alertEvent, at: 0)
             }
         }
+        if let officialEvent = parsedForecast.officialSignalEvent {
+            if !allEvents.contains(where: { $0.canonicalIdentity == officialEvent.canonicalIdentity }) {
+                allEvents.insert(officialEvent, at: 0)
+            }
+        }
+
+        var mergedSignals = feedSignals
+        if let officialSig = parsedForecast.officialSignal,
+           !mergedSignals.contains(where: { $0.canonicalIdentity == officialSig.canonicalIdentity }) {
+            mergedSignals.insert(officialSig, at: 0)
+        }
 
         let checkedAt = DateParsing.parseUTC(forecastResp.headers["x-published-checked-at"]) ?? parsedForecast.forecast?.updatedAt
         let forecastIsValid = parsedForecast.forecast != nil
@@ -59,7 +70,7 @@ public struct CodexResetProvider: ResetDataProvider {
             forecast: parsedForecast.forecast,
             globalOnlyForecast: parsedForecast.globalOnlyForecast,
             events: allEvents,
-            signals: feedSignals,
+            signals: mergedSignals,
             serviceStatusDescription: nil,
             httpStatus: forecastResp.statusCode,
             usedCachedCopy: forecastResp.fromNotModifiedCache,
@@ -80,6 +91,8 @@ public struct CodexResetProvider: ResetDataProvider {
         /// Preserved top-level global-only reset forecast (strictly separate fields, never mixed).
         public let globalOnlyForecast: ResetForecast?
         public let latestAlertEvent: ResetEvent?
+        public let officialSignalEvent: ResetEvent?
+        public let officialSignal: ResetSignal?
     }
 
     public static func parseForecast(data: Data, now: Date = Date()) throws -> ForecastParseOutput {
@@ -213,7 +226,82 @@ public struct CodexResetProvider: ResetDataProvider {
             )
         }
 
-        return ForecastParseOutput(forecast: primary, globalOnlyForecast: globalOnly, latestAlertEvent: alertEvent)
+        // 3. Official signal inside /api/forecast (authoritative active announcement/hint,
+        // prevents inconsistency when /api/feed or /api/timeline lags behind /api/forecast)
+        var officialSignalEvent: ResetEvent?
+        var officialSignal: ResetSignal?
+        if let sig = dto.official_signal,
+           let sigID = sig.tweet_id,
+           let sigTS = DateParsing.parseUTC(sig.at) {
+            let summary = TextSanitizer.clean(sig.summary ?? "")
+            let urlStr = TextSanitizer.safeExternalURL(sig.url)?.absoluteString
+            let postID = TextSanitizer.extractXPostID(from: sig.url) ?? (sigID.allSatisfy(\.isNumber) ? sigID : nil)
+            let sigType = (sig.signal_type ?? "").lowercased()
+            let classification: EventClassification
+            let annStatus: AnnouncementStatus
+            if sigType.contains("commitment") || sigType.contains("announc") || sigType.contains("scheduled") {
+                classification = .officialAnnouncement
+                annStatus = .announced
+            } else {
+                let classified = EventClassifier.classify(text: summary, fallbackHint: true)
+                classification = classified == .unrelated ? .officialHint : classified
+                annStatus = classification == .officialAnnouncement ? .announced : .hinted
+            }
+            let providerDeadline = DateParsing.parseUTC(sig.window?.target_at ?? sig.window?.end_at)
+            let timing = AnnouncementTimingResolver.resolve(
+                text: summary,
+                postTimestamp: sigTS,
+                providerDeadline: providerDeadline,
+                providerTimeZoneID: sig.window?.time_zone,
+                providerWindowLabel: sig.window?.label
+            )
+            let dk: DeadlineKind? = timing.precision == .exactTime ? .exactTime : (timing.precision == .approximateWindow ? .estimatedWindow : (timing.expirationDeadline != nil ? .deadline : nil))
+
+            officialSignalEvent = ResetEvent(
+                id: "cr-official-\(sigID)",
+                originalPostID: postID,
+                sourceURL: urlStr,
+                provider: .codexReset,
+                eventTimestamp: sigTS,
+                fetchedAt: now,
+                classification: classification,
+                resetType: .regular,
+                announcementStatus: annStatus,
+                evidenceQuality: .primaryOfficial,
+                summary: summary,
+                author: "@thsottiaux",
+                expectedDeadline: timing.expirationDeadline,
+                deadlineKind: dk,
+                timingPrecision: timing.precision,
+                scheduledTime: timing.scheduledAt,
+                expectedDateLabel: timing.expectedDateLabel,
+                expectedWindowLabel: timing.expectedWindowLabel
+            )
+            officialSignal = ResetSignal(
+                id: "cr-official-sig-\(sigID)",
+                originalPostID: postID,
+                author: "@thsottiaux",
+                timestamp: sigTS,
+                text: summary,
+                sourceURL: urlStr,
+                provider: .codexReset,
+                classification: classification,
+                announcementStatus: annStatus,
+                expectedDeadline: timing.expirationDeadline,
+                timingPrecision: timing.precision,
+                scheduledTime: timing.scheduledAt,
+                expectedDateLabel: timing.expectedDateLabel,
+                expectedWindowLabel: timing.expectedWindowLabel
+            )
+        }
+
+        return ForecastParseOutput(
+            forecast: primary,
+            globalOnlyForecast: globalOnly,
+            latestAlertEvent: alertEvent,
+            officialSignalEvent: officialSignalEvent,
+            officialSignal: officialSignal
+        )
     }
 
     public static func parseTimeline(data: Data, now: Date = Date()) throws -> [ResetEvent] {
@@ -366,7 +454,27 @@ private struct CRForecastDTO: Decodable {
     let time_window: TimeWindowDTO?
     let cadence: CadenceDTO?
     let latest_alert: LatestAlertDTO?
+    let official_signal: OfficialSignalDTO?
     let reset_outlook: ResetOutlookDTO?
+
+    struct OfficialSignalDTO: Decodable {
+        let tweet_id: String?
+        let summary: String?
+        let at: String?
+        let url: String?
+        let kind: String?
+        let signal_type: String?
+        let window: OfficialWindowDTO?
+    }
+
+    struct OfficialWindowDTO: Decodable {
+        let label: String?
+        let start_at: String?
+        let end_at: String?
+        let time_zone: String?
+        let target_kind: String?
+        let target_at: String?
+    }
 
     struct ProbabilitiesDTO: Decodable {
         let raw_24h: Double?

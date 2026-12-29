@@ -85,12 +85,26 @@ public enum EventDeduplicator {
         var bestClassification = base.classification
         var bestStatus = base.announcementStatus
         var bestDeadline = base.expectedDeadline
+        var bestDeadlineKind = base.deadlineKind
+        var bestPrecision = base.timingPrecision
+        var bestScheduledTime = base.scheduledTime
+        var bestDateLabel = base.expectedDateLabel
+        var bestWindowLabel = base.expectedWindowLabel
         var bestExpiration = base.bankedExpiration
         var bestSummary = base.summary
         var bestURL = base.sourceURL
         var bestPostID = base.originalPostID
 
         var classificationsSeen: Set<EventClassification> = []
+
+        func precisionRank(_ p: TimingPrecision?) -> Int {
+            switch p {
+            case .exactTime: return 3
+            case .approximateWindow: return 2
+            case .dateOnly: return 1
+            case .unspecified, .none: return 0
+            }
+        }
 
         for item in ordered {
             if !providers.contains(item.provider) {
@@ -105,6 +119,16 @@ public enum EventDeduplicator {
                 bestStatus = item.announcementStatus
             }
             if bestDeadline == nil { bestDeadline = item.expectedDeadline }
+            if bestDeadlineKind == nil { bestDeadlineKind = item.deadlineKind }
+            if precisionRank(item.timingPrecision) > precisionRank(bestPrecision) {
+                bestPrecision = item.timingPrecision
+                bestScheduledTime = item.scheduledTime
+                bestDateLabel = item.expectedDateLabel
+                bestWindowLabel = item.expectedWindowLabel
+                bestDeadlineKind = item.deadlineKind
+            } else if bestDateLabel == nil && item.expectedDateLabel != nil {
+                bestDateLabel = item.expectedDateLabel
+            }
             if bestExpiration == nil { bestExpiration = item.bankedExpiration }
             if bestSummary.isEmpty && !item.summary.isEmpty { bestSummary = item.summary }
             if bestURL == nil { bestURL = item.sourceURL }
@@ -137,6 +161,11 @@ public enum EventDeduplicator {
             applicablePlans: Array(plans).sorted(),
             excludedPlans: Array(excluded).sorted(),
             expectedDeadline: bestDeadline,
+            deadlineKind: bestDeadlineKind,
+            timingPrecision: bestPrecision,
+            scheduledTime: bestScheduledTime,
+            expectedDateLabel: bestDateLabel,
+            expectedWindowLabel: bestWindowLabel,
             bankedExpiration: bestExpiration,
             providerDisagreement: localDisagreement
         )
@@ -147,7 +176,11 @@ public enum EventDeduplicator {
         var result: [ResetSignal] = []
         let sorted = signals.sorted { a, b in
             if a.timestamp != b.timestamp { return a.timestamp > b.timestamp }
-            return a.provider.isPrimary && !b.provider.isPrimary
+            if a.provider.isPrimary != b.provider.isPrimary { return a.provider.isPrimary }
+            let aHasTiming = a.timingPrecision != nil
+            let bHasTiming = b.timingPrecision != nil
+            if aHasTiming != bHasTiming { return aHasTiming }
+            return false
         }
         for signal in sorted {
             let key: String

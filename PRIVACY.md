@@ -5,6 +5,15 @@ ResetRelay is designed to run locally on your Mac with minimal data collection.
 ## What ResetRelay Collects
 - **Nothing.** ResetRelay has no developer-operated backend, no analytics, no telemetry, and no crash reporting.
 
+> **Local-first note:** ResetRelay is fully functional locally on your Mac. The overall system is **not exclusively local** if you explicitly opt in to optional `ntfy` notifications or deploy your own self-hosted Cloudflare Worker relay (`relay/`).
+
+## Optional Self-Hosted Cloudflare Relay (`relay/`, V0.6-B)
+If you choose to deploy `relay/` under **your own Cloudflare account**:
+- Stored in **your own** Cloudflare D1 database: public reset forecasts/events, provider cache metadata (`ETag`, hashes, timestamps), notification preferences, hashed device/pairing tokens, delivery deduplication keys, and Web Push subscription endpoints/encryption keys (removed when a device is revoked or returns `404`/`410`).
+- If you additionally enable optional `ntfy` on the relay, your relay sends public alert text and optional source links to your configured HTTPS `ntfy` server.
+- **Never sent to or stored in the relay:** Codex credentials, session tokens, browser cookies, email addresses, personal usage limits, banked reset IDs, or auto-redemption authorization.
+- Worker observability logging is disabled by default (`"observability": { "enabled": false }`).
+
 ## Outgoing Network Requests
 ResetRelay sends read-only HTTP `GET` requests (with an identifying `User-Agent`) to the public data providers you keep enabled in Settings:
 - `codex-reset.com`
