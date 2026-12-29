@@ -2,7 +2,17 @@
 
 All notable changes to ResetRelay will be documented in this file.
 
-## [0.4.0] — Unreleased (`feature/automatic-redemption`)
+## [0.6.0-a] — Unreleased (`feature/scheduled-phone-notifications`)
+
+### Added
+- `ROADMAP.md` capturing the local-first three-component architecture (`ResetRelay Mac`, user-hosted `ResetRelay Relay` Cloudflare Worker V0.6-B, `ResetRelay Mobile` PWA V0.6-C, and Deploy to Cloudflare V0.6-D).
+- `ScheduledPhoneReminderEngine` using verified `ntfy` delayed delivery (`X-Sequence-ID` + `X-Delay` within the `[10s, 72h]` horizon, `DELETE /<topic>/<sequenceID>` cancellation, opaque random identifiers, honest `"may expire"` copy).
+- Native CoreImage `QRCodeGenerator` (`ntfy://host/topic`, never embedding secrets or tokens) and guided **Phone Notifications** Settings UI with random topic generation, copyable link, Send Test, Disconnect, personal alert toggles, and Advanced disclosure.
+- HTTPS enforcement for remote `ntfy` servers (plain HTTP allowed only for loopback hosts when explicitly enabled for dev).
+- Duplicate suppression: skips immediate phone expiry push when a remote advance-scheduled reminder is already queued.
+- 6 new regression tests (`61/61` total passing).
+
+## [0.4.0] — 2026-12-28
 
 ### Added
 - Opt-in, disabled-by-default **Automatic Banked Reset Redemption** (`AutoRedemptionEngine`) with 8 safety gates: personal integration enabled, explicit opt-in, active account SHA-256 match, snapshot freshness (`<= 10m`), exact opaque `creditId` + `codexRateLimits` type, within `[expiry - leadTime, expiry)` window (`5/10/15/30/60` min, default `15m`), two-snapshot agreement, and durable ledger non-terminal check.

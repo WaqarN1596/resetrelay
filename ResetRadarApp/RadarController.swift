@@ -36,6 +36,16 @@ final class RadarController: ObservableObject {
             if oldValue.autoRedemptionLeadTimeMinutes != preferences.autoRedemptionLeadTimeMinutes {
                 scheduleRedemptionDeadlineTimer(for: personalSnapshot)
             }
+            if oldValue.phoneNotificationsEnabled != preferences.phoneNotificationsEnabled ||
+               oldValue.phoneNotifyBankedExpiry != preferences.phoneNotifyBankedExpiry ||
+               oldValue.bankedExpiryRemindersEnabled != preferences.bankedExpiryRemindersEnabled ||
+               oldValue.enabledExpiryReminderIntervals != preferences.enabledExpiryReminderIntervals ||
+               oldValue.ntfyServerURL != preferences.ntfyServerURL ||
+               oldValue.ntfyTopic != preferences.ntfyTopic ||
+               oldValue.canceledRedemptionCreditIDs != preferences.canceledRedemptionCreditIDs ||
+               oldValue.personalIntegrationEnabled != preferences.personalIntegrationEnabled {
+                reconcileScheduledPhoneReminders(for: personalSnapshot)
+            }
             if !isSimulating && oldValue.idlePollIntervalSeconds != preferences.idlePollIntervalSeconds {
                 rescheduleTimer()
             }
@@ -193,6 +203,23 @@ final class RadarController: ObservableObject {
                             if !self.persisted.notifiedKeys.contains(key) {
                                 self.persisted.notifiedKeys.insert(key)
                                 self.notifications.sendPersonalResetNotification(event: ev)
+                                if self.preferences.phoneNotificationsEnabled && self.preferences.phoneNotifyPersonalResets {
+                                    let server = self.preferences.ntfyServerURL
+                                    let topic = self.preferences.ntfyTopic
+                                    let token = self.ntfyBearerToken.isEmpty ? nil : self.ntfyBearerToken
+                                    let allowLocal = self.preferences.allowInsecureLocalNtfy
+                                    Task.detached(priority: .utility) {
+                                        _ = await PhoneNotificationSender.send(
+                                            serverURL: server,
+                                            topic: topic,
+                                            bearerToken: token,
+                                            title: "ResetRelay — \(ev.classification.displayName)",
+                                            message: ev.summary,
+                                            clickURL: "https://chatgpt.com/codex/settings/usage",
+                                            allowInsecureLocal: allowLocal
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -202,7 +229,7 @@ final class RadarController: ObservableObject {
                     changed = true
                 }
 
-                // Evaluate banked reset expiration reminders (read-only, strictly deduplicated)
+                // Evaluate banked reset expiration reminders (native always; phone skipped if already advance-scheduled!)
                 if self.preferences.bankedExpiryRemindersEnabled {
                     let dueReminders = BankedResetManager.selectDueReminders(
                         snapshot: nextSnap,
@@ -213,24 +240,40 @@ final class RadarController: ObservableObject {
                     for candidate in dueReminders {
                         self.persisted.sentExpiryReminderKeys.insert(candidate.dedupKey)
                         self.notifications.sendBankedExpiryNotification(candidate: candidate)
-                        if self.preferences.isPhoneNotificationEnabled(.bankedReset) {
+
+                        let creditKey = ScheduledPhoneReminderEngine.localCreditKey(
+                            accountKey: candidate.accountKey,
+                            creditID: candidate.creditID
+                        )
+                        let alreadyScheduledRemotely = self.persisted.scheduledPhoneReminders.contains {
+                            $0.id == "\(creditKey):\(candidate.interval.rawValue)" && $0.status == .scheduled
+                        }
+
+                        if self.preferences.phoneNotificationsEnabled &&
+                           self.preferences.phoneNotifyBankedExpiry &&
+                           !alreadyScheduledRemotely {
                             let server = self.preferences.ntfyServerURL
                             let topic = self.preferences.ntfyTopic
-                            let token = self.ntfyBearerToken
+                            let token = self.ntfyBearerToken.isEmpty ? nil : self.ntfyBearerToken
+                            let allowLocal = self.preferences.allowInsecureLocalNtfy
                             Task.detached(priority: .utility) {
                                 _ = await PhoneNotificationSender.send(
                                     serverURL: server,
                                     topic: topic,
-                                    bearerToken: token.isEmpty ? nil : token,
+                                    bearerToken: token,
                                     title: candidate.title,
                                     message: candidate.body,
-                                    clickURL: "https://chatgpt.com/codex/settings/usage"
+                                    clickURL: "https://chatgpt.com/codex/settings/usage",
+                                    allowInsecureLocal: allowLocal
                                 )
                             }
                         }
                         changed = true
                     }
                 }
+
+                // Reconcile advance-scheduled ntfy banked-expiry reminders (no extra polling!)
+                self.reconcileScheduledPhoneReminders(for: nextSnap)
 
                 if changed {
                     self.persisted.personalSnapshot = nextSnap
@@ -387,6 +430,23 @@ final class RadarController: ObservableObject {
         if preferences.autoRedemptionNotificationsEnabled {
             notifications.sendAutoRedemptionNotification(outcome: result.outcome, message: result.message)
         }
+        if preferences.phoneNotificationsEnabled && preferences.phoneNotifyAutoRedemption {
+            let server = preferences.ntfyServerURL
+            let topic = preferences.ntfyTopic
+            let token = ntfyBearerToken.isEmpty ? nil : ntfyBearerToken
+            let allowLocal = preferences.allowInsecureLocalNtfy
+            Task.detached(priority: .utility) {
+                _ = await PhoneNotificationSender.send(
+                    serverURL: server,
+                    topic: topic,
+                    bearerToken: token,
+                    title: "ResetRelay — \(result.outcome.displayName)",
+                    message: result.message,
+                    clickURL: "https://chatgpt.com/codex/settings/usage",
+                    allowInsecureLocal: allowLocal
+                )
+            }
+        }
 
         // Reconcile against fresh account state after attempting redemption
         let postSnap = await Task.detached(priority: .utility) {
@@ -473,14 +533,26 @@ final class RadarController: ObservableObject {
         onStateUpdated?(snapshot)
     }
 
+    func generateRandomNtfyTopic() {
+        preferences.ntfyTopic = ScheduledPhoneReminderEngine.generateRandomTopic()
+        phoneTestStatus = nil
+    }
+
+    func disconnectPhoneNotifications() {
+        preferences.phoneNotificationsEnabled = false
+        reconcileScheduledPhoneReminders(for: personalSnapshot)
+        phoneTestStatus = "Disconnected. Queued reminders canceled."
+    }
+
     func sendTestPhoneNotification() {
         let server = preferences.ntfyServerURL
         let topic = preferences.ntfyTopic.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !topic.isEmpty else {
-            phoneTestStatus = "Enter an ntfy topic first."
+            phoneTestStatus = "Generate or enter a topic first."
             return
         }
         let token = ntfyBearerToken
+        let allowLocal = preferences.allowInsecureLocalNtfy
         phoneTestStatus = "Sending…"
         Task { @MainActor in
             let result = await PhoneNotificationSender.send(
@@ -488,13 +560,92 @@ final class RadarController: ObservableObject {
                 topic: topic,
                 bearerToken: token.isEmpty ? nil : token,
                 title: "ResetRelay — Test Notification",
-                message: "iPhone push notifications via ntfy are configured correctly."
+                message: "If you see this on your phone, ntfy delivery is working.",
+                allowInsecureLocal: allowLocal
             )
             switch result {
             case .success:
-                phoneTestStatus = "Sent! Check your iPhone."
+                phoneTestStatus = "Accepted by server. Confirm it appears on your phone."
             case .failure(let err):
                 phoneTestStatus = "Failed: \(err.localizedDescription)"
+            }
+        }
+    }
+
+    private func reconcileScheduledPhoneReminders(for snapshot: PersonalAccountSnapshot) {
+        let actions = ScheduledPhoneReminderEngine.planActions(
+            snapshot: snapshot,
+            existingRecords: persisted.scheduledPhoneReminders,
+            preferences: preferences,
+            now: Date()
+        )
+        guard !actions.isEmpty else { return }
+
+        let token = ntfyBearerToken.isEmpty ? nil : ntfyBearerToken
+        let allowLocal = preferences.allowInsecureLocalNtfy
+
+        Task.detached(priority: .utility) { [weak self] in
+            var updates: [ScheduledPhoneReminderRecord] = []
+            for action in actions {
+                switch action {
+                case let .schedule(record, title, body), let .update(record, title, body):
+                    let res = await PhoneNotificationSender.send(
+                        serverURL: record.serverURL,
+                        topic: record.topic,
+                        bearerToken: token,
+                        title: title,
+                        message: body,
+                        clickURL: "https://chatgpt.com/codex/settings/usage",
+                        sequenceID: record.sequenceID,
+                        deliverAt: record.scheduledDeliveryAt,
+                        allowInsecureLocal: allowLocal
+                    )
+                    var finalRec = record
+                    switch res {
+                    case .success:
+                        finalRec.status = .scheduled
+                    case .failure(let err):
+                        if case PhoneNotificationSender.DeliveryError.unsupportedDelay = err {
+                            finalRec.status = .failed
+                        } else {
+                            finalRec.status = .uncertain
+                        }
+                    }
+                    finalRec.lastUpdatedAt = Date()
+                    updates.append(finalRec)
+
+                case let .cancel(record):
+                    let res = await PhoneNotificationSender.cancel(
+                        serverURL: record.serverURL,
+                        topic: record.topic,
+                        sequenceID: record.sequenceID,
+                        bearerToken: token,
+                        allowInsecureLocal: allowLocal
+                    )
+                    var finalRec = record
+                    if case .success = res {
+                        finalRec.status = .canceled
+                    } else {
+                        finalRec.status = .uncertain
+                    }
+                    finalRec.lastUpdatedAt = Date()
+                    updates.append(finalRec)
+                }
+            }
+
+            await MainActor.run {
+                guard let self else { return }
+                for rec in updates {
+                    if let idx = self.persisted.scheduledPhoneReminders.firstIndex(where: { $0.id == rec.id }) {
+                        self.persisted.scheduledPhoneReminders[idx] = rec
+                    } else {
+                        self.persisted.scheduledPhoneReminders.insert(rec, at: 0)
+                    }
+                }
+                if self.persisted.scheduledPhoneReminders.count > 50 {
+                    self.persisted.scheduledPhoneReminders = Array(self.persisted.scheduledPhoneReminders.prefix(50))
+                }
+                self.store.save(self.persisted)
             }
         }
     }

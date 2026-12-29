@@ -748,6 +748,10 @@ public struct UserPreferences: Codable, Equatable, Sendable {
     public var autoRedemptionAuthorizedAccountKey: String? = nil
     public var autoRedemptionNotificationsEnabled: Bool = true
     public var canceledRedemptionCreditIDs: Set<String> = []
+    public var phoneNotifyPersonalResets: Bool = true
+    public var phoneNotifyAutoRedemption: Bool = true
+    public var phoneNotifyBankedExpiry: Bool = true
+    public var allowInsecureLocalNtfy: Bool = false
 
     public init() {}
 
@@ -782,6 +786,10 @@ public struct UserPreferences: Codable, Equatable, Sendable {
         autoRedemptionAuthorizedAccountKey = try c.decodeIfPresent(String.self, forKey: .autoRedemptionAuthorizedAccountKey)
         autoRedemptionNotificationsEnabled = try c.decodeIfPresent(Bool.self, forKey: .autoRedemptionNotificationsEnabled) ?? true
         canceledRedemptionCreditIDs = try c.decodeIfPresent(Set<String>.self, forKey: .canceledRedemptionCreditIDs) ?? []
+        phoneNotifyPersonalResets = try c.decodeIfPresent(Bool.self, forKey: .phoneNotifyPersonalResets) ?? true
+        phoneNotifyAutoRedemption = try c.decodeIfPresent(Bool.self, forKey: .phoneNotifyAutoRedemption) ?? true
+        phoneNotifyBankedExpiry = try c.decodeIfPresent(Bool.self, forKey: .phoneNotifyBankedExpiry) ?? true
+        allowInsecureLocalNtfy = try c.decodeIfPresent(Bool.self, forKey: .allowInsecureLocalNtfy) ?? false
     }
 
     public func isProviderEnabled(_ id: ProviderID) -> Bool {

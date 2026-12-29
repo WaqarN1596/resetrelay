@@ -12,7 +12,9 @@ ResetRelay sends read-only HTTP `GET` requests (with an identifying `User-Agent`
 - `codex-resets.com`
 - `gpt-resets.com`
 
-If you **explicitly enable** optional iPhone notifications via `ntfy`, ResetRelay sends a single HTTP `POST` containing the alert title, summary text, and optional source URL to your configured `ntfy` server and topic when an enabled alert fires.
+If you **explicitly enable** optional personal phone notifications via `ntfy`, ResetRelay sends HTTP `POST`/`DELETE` requests containing only the alert title, generic message text, opaque random sequence ID (for scheduled reminders), and optional source URL to your configured HTTPS `ntfy` server and topic. ResetRelay **never** sends Codex credentials, session tokens, cookies, raw account identities, email addresses, or backend banked-reset credit IDs to `ntfy`.
+
+> **Topic privacy note:** An unlisted topic name on `ntfy.sh` reduces discoverability but is **not** equivalent to an authenticated private topic. Use a self-hosted `ntfy` server or access-controlled topic with a Keychain-stored Bearer token if you require stronger privacy.
 
 ## Local Storage
 - **Preferences**: Stored in macOS `UserDefaults` (excluding tokens).

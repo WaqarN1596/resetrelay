@@ -19,6 +19,7 @@
 		AA000001000000000000000A /* KeychainStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB000001000000000000000B /* KeychainStore.swift */; };
 		AA000001000000000000000B /* PhoneNotificationSender.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB000001000000000000000C /* PhoneNotificationSender.swift */; };
 		AA000001000000000000000C /* AppIcon.icns in Resources */ = {isa = PBXBuildFile; fileRef = BB000001000000000000000D /* AppIcon.icns */; };
+		AA000001000000000000000D /* QRCodeGenerator.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB000001000000000000000E /* QRCodeGenerator.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -35,6 +36,7 @@
 		BB000001000000000000000B /* KeychainStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeychainStore.swift; sourceTree = "<group>"; };
 		BB000001000000000000000C /* PhoneNotificationSender.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneNotificationSender.swift; sourceTree = "<group>"; };
 		BB000001000000000000000D /* AppIcon.icns */ = {isa = PBXFileReference; lastKnownFileType = image.icns; path = AppIcon.icns; sourceTree = "<group>"; };
+		BB000001000000000000000E /* QRCodeGenerator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QRCodeGenerator.swift; sourceTree = "<group>"; };
 		CC0000010000000000000001 /* ResetRadar.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = ResetRadar.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
@@ -67,6 +69,7 @@
 				BB0000010000000000000004 /* NotificationManager.swift */,
 				BB000001000000000000000B /* KeychainStore.swift */,
 				BB000001000000000000000C /* PhoneNotificationSender.swift */,
+				BB000001000000000000000E /* QRCodeGenerator.swift */,
 				BB000001000000000000000D /* AppIcon.icns */,
 				EE0000010000000000000003 /* Views */,
 				BB0000010000000000000009 /* Info.plist */,
@@ -162,6 +165,7 @@
 				AA0000010000000000000008 /* SettingsView.swift in Sources */,
 				AA000001000000000000000A /* KeychainStore.swift in Sources */,
 				AA000001000000000000000B /* PhoneNotificationSender.swift in Sources */,
+				AA000001000000000000000D /* QRCodeGenerator.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
