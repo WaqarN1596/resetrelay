@@ -1013,12 +1013,18 @@ describe("pairing, auth, subscriptions, and baseline poll suppression", () => {
     expect(init2.created).toBe(false);
     expect(init2.vapidPublicKey).toBe(init1.vapidPublicKey);
 
-    // Capabilities now report initialized D1 VAPID key
+    // Capabilities now report initialized D1 VAPID key & optional ntfy stays disabled cleanly
     const cap1 = (await (await worker.fetch(new Request("https://relay.example/api/v1/capabilities"), env)).json()) as any;
     expect(cap1.initialized).toBe(true);
     expect(cap1.vapidSource).toBe("d1");
     expect(cap1.webPushEnabled).toBe(true);
+    expect(cap1.ntfyConfigured).toBe(false);
     expect(cap1.vapidPublicKey).toBe(init1.vapidPublicKey);
+
+    // Stored VAPID subject uses RFC 8292-compliant HTTPS URI (never reserved .invalid TLD)
+    const storedRaw = JSON.parse(db._stores.meta.get("vapid_keypair")!.value);
+    expect(storedRaw.subject.startsWith("https://")).toBe(true);
+    expect(storedRaw.subject).not.toContain(".invalid");
 
     // Register a subscription, then rotate VAPID -> new key & stale subscriptions cleared
     await worker.fetch(new Request("https://relay.example/api/v1/subscriptions", {

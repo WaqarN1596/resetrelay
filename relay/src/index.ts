@@ -29,7 +29,7 @@ import {
 } from "./db";
 import { buildSnapshot, notificationForState } from "./engine";
 import { sendRelayNtfy } from "./notifications/ntfy";
-import { generateVapidKeyPair, sendWebPush, type VapidConfig } from "./notifications/webpush";
+import { DEFAULT_VAPID_SUBJECT, generateVapidKeyPair, sendWebPush, type VapidConfig } from "./notifications/webpush";
 import { fetchCodexReset, fetchCodexResets, fetchGptResets, fetchTiboSay, HttpStatusError } from "./providers";
 import {
   extractBearerToken,
@@ -93,13 +93,21 @@ function withAssetSecurityHeaders(response: Response, pathname: string): Respons
   });
 }
 
+function normalizeVapidSubject(candidate?: string): string {
+  const trimmed = candidate?.trim() ?? "";
+  if (!trimmed || trimmed.toLowerCase().includes(".invalid")) {
+    return DEFAULT_VAPID_SUBJECT;
+  }
+  return trimmed;
+}
+
 async function resolveVapidConfig(env: Env): Promise<{ config: VapidConfig; source: "secret" | "d1" } | null> {
   if (env.VAPID_PUBLIC_KEY && env.VAPID_PRIVATE_KEY) {
     return {
       config: {
         publicKey: env.VAPID_PUBLIC_KEY,
         privateKey: env.VAPID_PRIVATE_KEY,
-        subject: env.VAPID_SUBJECT || "mailto:admin@resetrelay.invalid",
+        subject: normalizeVapidSubject(env.VAPID_SUBJECT),
       },
       source: "secret",
     };
@@ -110,7 +118,7 @@ async function resolveVapidConfig(env: Env): Promise<{ config: VapidConfig; sour
     config: {
       publicKey: stored.publicKey,
       privateKey: stored.privateKey,
-      subject: env.VAPID_SUBJECT || stored.subject,
+      subject: normalizeVapidSubject(env.VAPID_SUBJECT || stored.subject),
     },
     source: "d1",
   };
@@ -430,7 +438,7 @@ export default {
           { "Cache-Control": "no-store" }
         );
       }
-      const subject = env.VAPID_SUBJECT || "mailto:admin@resetrelay.invalid";
+      const subject = normalizeVapidSubject(env.VAPID_SUBJECT);
       const generated = await generateVapidKeyPair(subject);
       const inserted = await saveStoredVapidKeysIfAbsent(env.DB, {
         publicKey: generated.publicKey,
@@ -480,7 +488,7 @@ export default {
           { "Cache-Control": "no-store" }
         );
       }
-      const subject = env.VAPID_SUBJECT || "mailto:admin@resetrelay.invalid";
+      const subject = normalizeVapidSubject(env.VAPID_SUBJECT);
       const generated = await generateVapidKeyPair(subject);
       await saveStoredVapidKeys(env.DB, {
         publicKey: generated.publicKey,

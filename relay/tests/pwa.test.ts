@@ -250,11 +250,16 @@ describe("ResetRelay Mobile PWA helpers & RULES.md parity", () => {
     const pkg = JSON.parse(fs.readFileSync(path.resolve(publicDir, "../package.json"), "utf8"));
     expect(pkg.scripts.deploy).toContain("wrangler d1 migrations apply DB --remote");
     expect(pkg.scripts.deploy).toContain("wrangler deploy");
+    expect(pkg.cloudflare?.bindings?.OWNER_TOKEN?.description).toContain("ResetRelay Mac");
 
+    // Cloudflare Deploy button prompts every key in .env.example as required — ONLY OWNER_TOKEN may appear.
     const envExample = fs.readFileSync(path.resolve(publicDir, "../.env.example"), "utf8");
-    expect(envExample).toMatch(/^OWNER_TOKEN=/m);
-    expect(envExample).toMatch(/^VAPID_PUBLIC_KEY=$/m);
-    expect(envExample).toMatch(/^VAPID_PRIVATE_KEY=$/m);
+    const declaredKeys = envExample
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter((line) => line.length > 0 && !line.startsWith("#"))
+      .map((line) => line.split("=")[0]);
+    expect(declaredKeys).toEqual(["OWNER_TOKEN"]);
 
     const html = fs.readFileSync(path.join(publicDir, "index.html"), "utf8");
     expect(html).toContain("Diagnostics &amp; technical details");
