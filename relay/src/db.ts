@@ -204,19 +204,12 @@ export async function createPairingToken(db: D1Database, tokenHash: string, labe
 }
 
 export async function claimPairingToken(db: D1Database, tokenHash: string, nowIso: string): Promise<{ label: string } | null> {
+  // Single atomic conditional update prevents concurrent double-claims and enforces expiry in SQLite/D1.
   const row = await db
-    .prepare("SELECT label, expires_at, used_at FROM pairing_tokens WHERE token_hash = ?")
-    .bind(tokenHash)
-    .first<{ label: string; expires_at: string; used_at: string | null }>();
-  if (!row || row.used_at || Date.parse(row.expires_at) <= Date.parse(nowIso)) {
-    return null;
-  }
-  const update = await db
-    .prepare("UPDATE pairing_tokens SET used_at = ? WHERE token_hash = ? AND used_at IS NULL")
-    .bind(nowIso, tokenHash)
-    .run();
-  if ((update.meta?.changes ?? 0) === 0) return null;
-  return { label: row.label };
+    .prepare("UPDATE pairing_tokens SET used_at = ? WHERE token_hash = ? AND used_at IS NULL AND expires_at > ? RETURNING label")
+    .bind(nowIso, tokenHash, nowIso)
+    .first<{ label: string }>();
+  return row ? { label: row.label } : null;
 }
 
 export async function countActiveDevices(db: D1Database): Promise<number> {
@@ -297,10 +290,10 @@ export async function deleteSubscription(db: D1Database, idOrEndpoint: string, d
     .run();
 }
 
-export async function listSubscriptions(db: D1Database): Promise<Array<{ id: string; endpoint: string; p256dh: string; auth: string; categories: string[] }>> {
+export async function listSubscriptions(db: D1Database): Promise<Array<{ id: string; deviceId: string | null; endpoint: string; p256dh: string; auth: string; categories: string[]; createdAt: string }>> {
   const res = await db
     .prepare(
-      `SELECT s.id, s.endpoint, s.p256dh, s.auth, s.categories_json
+      `SELECT s.id, s.device_id, s.endpoint, s.p256dh, s.auth, s.categories_json, s.created_at
        FROM subscriptions s
        LEFT JOIN devices d ON d.device_id = s.device_id
        WHERE s.device_id IS NULL OR d.revoked_at IS NULL`
@@ -308,11 +301,23 @@ export async function listSubscriptions(db: D1Database): Promise<Array<{ id: str
     .all<Record<string, any>>();
   return (res.results ?? []).map((r) => ({
     id: r.id,
+    deviceId: r.device_id ?? null,
     endpoint: r.endpoint,
     p256dh: r.p256dh,
     auth: r.auth,
     categories: JSON.parse(r.categories_json || "[]"),
+    createdAt: r.created_at,
   }));
+}
+
+export async function listSubscriptionsForCaller(
+  db: D1Database,
+  deviceId: string | null
+): Promise<Array<{ id: string; categories: string[]; createdAt: string }>> {
+  const all = await listSubscriptions(db);
+  return all
+    .filter((s) => s.deviceId === deviceId)
+    .map((s) => ({ id: s.id, categories: s.categories, createdAt: s.createdAt }));
 }
 
 export async function removeSubscriptionById(db: D1Database, id: string): Promise<void> {

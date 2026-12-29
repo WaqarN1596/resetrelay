@@ -13,7 +13,7 @@ All notable changes to ResetRelay will be documented in this file.
 - SPA hosting readiness in `relay/wrangler.jsonc` (`not_found_handling: "single-page-application"`, `run_worker_first: ["/api/*"]`) and minimal `relay/public/index.html` placeholder (V0.6-C PWA reserved) with required `Data: codex-reset.com` attribution.
 - Shared canonical rules documented in `RULES.md` (status precedence, exact vs inferred announcement timing, notification eligibility) mirrored in both Mac and Relay.
 - Mac reliability fixes: ad-hoc signed universal Release builds, `NSUserNotificationAlertStyle = alert`, delivery-confirmed dedup, notification diagnostics in Settings, sleep/wake recovery retries, and date-only `"Expected Dec 29 · Exact time unknown"` rendering (no fake midnight countdowns). Visible native macOS notification delivery personally confirmed by user; comprehensive sleep/wake matrix testing scheduled for V0.9.
-- 71 Swift tests + 18 Vitest relay tests + `tsc --noEmit` + local D1 migration apply + `wrangler deploy --dry-run` + CI job (`relay-test-and-typecheck`). No cloud resources deployed.
+- 71 Swift tests + 21 Vitest relay tests (including official RFC 8291 Section 5 byte-for-byte `aes128gcm` test vector, VAPID ES256 verification, independent per-destination/channel dedup & retry, atomic pairing claim, and CSP/security headers) + `tsc --noEmit` + local D1 migration apply + `wrangler deploy --dry-run` + CI job (`relay-test-and-typecheck`). No cloud resources deployed; production Free-tier CPU and physical mobile Web Push delivery remain unverified.
 
 ## [0.6.0-a] — 2026-12-28
 

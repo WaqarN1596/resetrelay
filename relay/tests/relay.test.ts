@@ -4,7 +4,7 @@ import worker, { runScheduledPoll } from "../src/index";
 import { sendRelayNtfy } from "../src/notifications/ntfy";
 import { createVapidAuthHeader, encryptWebPushPayload } from "../src/notifications/webpush";
 import { classifyText, parseCodexResetForecast, parseGptResetsRss, parseRetryAfterMs, parseTiboSayStatus } from "../src/providers";
-import { base64UrlEncode, isAllowedPushEndpoint, isSafeRemoteHttpsUrl, readBoundedText, timingSafeEqual } from "../src/security";
+import { base64UrlDecode, base64UrlEncode, isAllowedPushEndpoint, isSafeRemoteHttpsUrl, readBoundedText, timingSafeEqual } from "../src/security";
 import { DEFAULT_PREFERENCES, type Env, type ResetEvent } from "../src/types";
 
 afterEach(() => {
@@ -48,6 +48,13 @@ function createMockD1() {
       if (sql.startsWith("SELECT id FROM subscriptions WHERE endpoint = ?")) {
         const s = [...subscriptions.values()].find((x) => x.endpoint === args[0]);
         return s ? { id: s.id } : null;
+      }
+      if (sql.startsWith("UPDATE pairing_tokens SET used_at = ? WHERE token_hash = ? AND used_at IS NULL AND expires_at > ? RETURNING label")) {
+        const [usedAt, tokenHash, nowIso] = args;
+        const r = pairingTokens.get(tokenHash);
+        if (!r || r.used_at || Date.parse(r.expires_at) <= Date.parse(nowIso)) return null;
+        r.used_at = usedAt;
+        return { label: r.label };
       }
       return null;
     };
@@ -727,5 +734,215 @@ describe("pairing, auth, subscriptions, and baseline poll suppression", () => {
     const retryRun = await runScheduledPoll(env, new Date("2026-12-28T16:04:00Z"));
     expect(retryRun.notified).toBe(true);
     expect(db._stores.deliveries.size).toBe(1);
+  });
+
+  it("matches RFC 8291 Section 5 official aes128gcm test vector byte-for-byte and verifies VAPID ES256 signature", async () => {
+    // Official constants from https://www.rfc-editor.org/rfc/rfc8291.txt Section 5
+    const salt = base64UrlDecode("DGv6ra1nlYgDCS1FRnbzlw");
+    const authSecret = "BTBZMqHH6r4Tts7J_aSIgg";
+    const uaPublic = "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4";
+    const asPublicBytes = base64UrlDecode("BP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A8");
+    const asPrivateD = "yfWPiYE-n46HLnH0KqZOF1fJJU3MYrct3AELtAQ-oRw";
+    const expectedBody =
+      "DGv6ra1nlYgDCS1FRnbzlwAAEABBBP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27ml" +
+      "mlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A_yl95bQpu6cVPT" +
+      "pK4Mqgkf1CXztLVBSt2Ks3oZwbuwXPXLWyouBWLVWGNWQexSgSxsj_Qulcy4a-fN";
+
+    const senderPub = await crypto.subtle.importKey("raw", asPublicBytes, { name: "ECDH", namedCurve: "P-256" }, true, []);
+    const senderPriv = await crypto.subtle.importKey(
+      "jwk",
+      {
+        kty: "EC",
+        crv: "P-256",
+        x: base64UrlEncode(asPublicBytes.slice(1, 33)),
+        y: base64UrlEncode(asPublicBytes.slice(33, 65)),
+        d: asPrivateD,
+        ext: true,
+      },
+      { name: "ECDH", namedCurve: "P-256" },
+      true,
+      ["deriveBits"]
+    );
+    const encrypted = await encryptWebPushPayload(
+      { endpoint: "https://push.example.net/push/test", p256dh: uaPublic, auth: authSecret },
+      "When I grow up, I want to be a watermelon",
+      { salt, senderKeyPair: { publicKey: senderPub, privateKey: senderPriv } }
+    );
+    expect(base64UrlEncode(encrypted)).toBe(expectedBody);
+
+    // Verify VAPID ES256 JWT signature cryptographically using public key
+    const vapidPair = (await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"])) as CryptoKeyPair;
+    const vapidPubRaw = new Uint8Array((await crypto.subtle.exportKey("raw", vapidPair.publicKey)) as ArrayBuffer);
+    const vapidJwk = (await crypto.subtle.exportKey("jwk", vapidPair.privateKey)) as JsonWebKey;
+    const header = await createVapidAuthHeader("https://web.push.apple.com/abc", {
+      publicKey: base64UrlEncode(vapidPubRaw),
+      privateKey: vapidJwk.d!,
+      subject: "mailto:test@example.com",
+    }, 1798500000);
+    const jwt = header.match(/^vapid t=([^,]+), k=(.+)$/)![1];
+    const [h, p, s] = jwt.split(".");
+    const claims = JSON.parse(new TextDecoder().decode(base64UrlDecode(p)));
+    expect(claims).toEqual({ aud: "https://web.push.apple.com", exp: 1798500000 + 43200, sub: "mailto:test@example.com" });
+    const sigValid = await crypto.subtle.verify(
+      { name: "ECDSA", hash: "SHA-256" },
+      vapidPair.publicKey,
+      base64UrlDecode(s),
+      new TextEncoder().encode(`${h}.${p}`)
+    );
+    expect(sigValid).toBe(true);
+  });
+
+  it("tracks delivery & retries independently per destination and channel, and cleans up 410 endpoints", async () => {
+    const db = createMockD1();
+    const vapidPair = (await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"])) as CryptoKeyPair;
+    const vapidPubRaw = new Uint8Array((await crypto.subtle.exportKey("raw", vapidPair.publicKey)) as ArrayBuffer);
+    const vapidJwk = (await crypto.subtle.exportKey("jwk", vapidPair.privateKey)) as JsonWebKey;
+    const env = makeEnv(db, {
+      VAPID_PUBLIC_KEY: base64UrlEncode(vapidPubRaw),
+      VAPID_PRIVATE_KEY: vapidJwk.d!,
+      VAPID_SUBJECT: "mailto:test@example.com",
+      NTFY_SERVER_URL: "https://ntfy.sh",
+      NTFY_TOPIC: "test-topic",
+    });
+
+    await worker.fetch(new Request("https://relay.example/api/v1/preferences", {
+      method: "PUT",
+      headers: { Authorization: `Bearer ${env.OWNER_TOKEN}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ ntfyEnabled: true }),
+    }), env);
+
+    // Register 3 subscriptions: A (succeeds), B (500 then 200), C (410 expired -> removed)
+    const uaPair = (await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"])) as CryptoKeyPair;
+    const p256dh = base64UrlEncode(new Uint8Array((await crypto.subtle.exportKey("raw", uaPair.publicKey)) as ArrayBuffer));
+    const auth = base64UrlEncode(crypto.getRandomValues(new Uint8Array(16)));
+    for (const ep of [
+      "https://web.push.apple.com/devA",
+      "https://web.push.apple.com/devB",
+      "https://web.push.apple.com/devC-expired",
+    ]) {
+      await worker.fetch(new Request("https://relay.example/api/v1/subscriptions", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${env.OWNER_TOKEN}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ endpoint: ep, p256dh, auth }),
+      }), env);
+    }
+
+    const counts: Record<string, number> = { A: 0, B: 0, C: 0, ntfy: 0 };
+    let bStatus = 500;
+    let ntfyStatus = 503;
+    let alertId = "2137000000000000020";
+    let alertTime = "2026-12-28T15:30:00Z";
+
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/devA")) { counts.A += 1; return new Response("", { status: 201 }); }
+      if (url.endsWith("/devB")) { counts.B += 1; return new Response("", { status: bStatus }); }
+      if (url.endsWith("/devC-expired")) { counts.C += 1; return new Response("", { status: 410 }); }
+      if (url.startsWith("https://ntfy.sh/")) { counts.ntfy += 1; return new Response("", { status: ntfyStatus }); }
+      if (url.includes("codex-reset.com/api/forecast")) {
+        return new Response(JSON.stringify({
+          updated_at: alertTime,
+          confidence: "low",
+          probabilities: { rounded_24h: 11, rounded_48h: 20 },
+          latest_alert: { id: alertId, state: "confirmed", kind: "regular", observed_at: alertTime, observation_message: "Reset confirmed" },
+        }), { status: 200 });
+      }
+      if (url.includes("tibosay.com")) return new Response(JSON.stringify({ data: {} }), { status: 200 });
+      if (url.includes("codex-resets.com")) return new Response(JSON.stringify({ data: {} }), { status: 200 });
+      if (url.includes("gpt-resets.com")) return new Response("<rss><channel></channel></rss>", { status: 200 });
+      return new Response("not found", { status: 404 });
+    }));
+
+    // Baseline
+    await runScheduledPoll(env, new Date("2026-12-28T16:00:00Z"));
+
+    // Poll 1: A succeeds, B fails (500), C returns 410 (removed), ntfy fails (503)
+    alertId = "2137000000000000021";
+    alertTime = "2026-12-28T16:01:00Z";
+    const p1 = await runScheduledPoll(env, new Date("2026-12-28T16:02:00Z"));
+    expect(p1.notified).toBe(true); // A succeeded
+    expect(counts).toEqual({ A: 1, B: 1, C: 1, ntfy: 1 });
+    expect(db._stores.subscriptions.size).toBe(2); // C removed
+
+    // Poll 2: B & ntfy recover -> MUST retry ONLY B & ntfy, NEVER duplicate A or C!
+    bStatus = 201;
+    ntfyStatus = 200;
+    const p2 = await runScheduledPoll(env, new Date("2026-12-28T16:04:00Z"));
+    expect(p2.notified).toBe(true);
+    expect(counts).toEqual({ A: 1, B: 2, C: 1, ntfy: 2 });
+
+    // Poll 3: All succeeded -> zero duplicate sends
+    const p3 = await runScheduledPoll(env, new Date("2026-12-28T16:06:00Z"));
+    expect(p3.notified).toBe(false);
+    expect(counts).toEqual({ A: 1, B: 2, C: 1, ntfy: 2 });
+  });
+
+  it("enforces atomic pairing claims, scoped subscription listing, device test push, CSP, and API 404", async () => {
+    const db = createMockD1();
+    const env = makeEnv(db, {
+      ASSETS: {
+        fetch: async () => new Response("<!doctype html><title>ResetRelay</title>", { headers: { "Content-Type": "text/html" } }),
+      } as unknown as Fetcher,
+    });
+    const ownerAuth = { Authorization: `Bearer ${env.OWNER_TOKEN}` };
+
+    // Security headers & CSP on static HTML
+    const htmlRes = await worker.fetch(new Request("https://relay.example/"), env);
+    expect(htmlRes.headers.get("content-security-policy")).toContain("default-src 'self'");
+    expect(htmlRes.headers.get("x-frame-options")).toBe("DENY");
+    expect(htmlRes.headers.get("cache-control")).toBe("no-cache");
+
+    // Unknown /api/* returns JSON 404 (never SPA HTML)
+    const api404 = await worker.fetch(new Request("https://relay.example/api/v1/nope"), env);
+    expect(api404.status).toBe(404);
+    expect(api404.headers.get("content-type")).toContain("application/json");
+
+    // Concurrent double-claim allows exactly one winner
+    const mintRes = await worker.fetch(new Request("https://relay.example/api/v1/pairing", {
+      method: "POST",
+      headers: { ...ownerAuth, "Content-Type": "application/json" },
+      body: JSON.stringify({ label: "Phone" }),
+    }), env);
+    const { pairingToken } = (await mintRes.json()) as { pairingToken: string };
+    const [c1, c2] = await Promise.all([
+      worker.fetch(new Request("https://relay.example/api/v1/pair/claim", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ pairingToken }),
+      }), env),
+      worker.fetch(new Request("https://relay.example/api/v1/pair/claim", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ pairingToken }),
+      }), env),
+    ]);
+    const statuses = [c1.status, c2.status].sort();
+    expect(statuses).toEqual([201, 401]);
+    const devToken = ((c1.status === 201 ? await c1.json() : await c2.json()) as { deviceToken: string }).deviceToken;
+
+    // GET /api/v1/subscriptions hides raw endpoints and scopes strictly to caller
+    await worker.fetch(new Request("https://relay.example/api/v1/subscriptions", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${devToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ endpoint: "https://web.push.apple.com/private-secret", p256dh: "p", auth: "a" }),
+    }), env);
+    const listRes = await worker.fetch(new Request("https://relay.example/api/v1/subscriptions", {
+      headers: { Authorization: `Bearer ${devToken}` },
+    }), env);
+    expect(listRes.status).toBe(200);
+    const listText = await listRes.text();
+    expect(listText).not.toContain("private-secret");
+    expect(JSON.parse(listText).subscriptions).toHaveLength(1);
+
+    // Owner sees 0 owner subscriptions (isolated from paired device)
+    const ownerList = (await (await worker.fetch(new Request("https://relay.example/api/v1/subscriptions", { headers: ownerAuth }), env)).json()) as any;
+    expect(ownerList.subscriptions).toHaveLength(0);
+
+    // Paired device can call POST /api/v1/test-notification (scoped to itself)
+    const testRes = await worker.fetch(new Request("https://relay.example/api/v1/test-notification", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${devToken}` },
+    }), env);
+    expect(testRes.status).toBe(200);
   });
 });

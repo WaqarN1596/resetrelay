@@ -64,8 +64,19 @@ async function hkdf(salt: Uint8Array, ikm: Uint8Array, info: Uint8Array, length:
   return new Uint8Array(bits);
 }
 
+export interface EncryptOptions {
+  /** Optional deterministic salt (16 bytes) for RFC 8291 test-vector verification. */
+  salt?: Uint8Array;
+  /** Optional deterministic sender ECDH keypair for RFC 8291 test-vector verification. */
+  senderKeyPair?: CryptoKeyPair;
+}
+
 /** Encrypts a UTF-8 JSON payload per RFC 8291 (`aes128gcm`). */
-export async function encryptWebPushPayload(sub: PushSubscriptionInput, payloadJson: string): Promise<Uint8Array> {
+export async function encryptWebPushPayload(
+  sub: PushSubscriptionInput,
+  payloadJson: string,
+  opts?: EncryptOptions
+): Promise<Uint8Array> {
   const uaPublicBytes = base64UrlDecode(sub.p256dh);
   const authSecret = base64UrlDecode(sub.auth);
   if (uaPublicBytes.length !== 65 || uaPublicBytes[0] !== 0x04) {
@@ -76,7 +87,8 @@ export async function encryptWebPushPayload(sub: PushSubscriptionInput, payloadJ
   }
 
   const uaPublicKey = await crypto.subtle.importKey("raw", uaPublicBytes, { name: "ECDH", namedCurve: "P-256" }, false, []);
-  const localKeyPair = (await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"])) as CryptoKeyPair;
+  const localKeyPair = opts?.senderKeyPair
+    ?? ((await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"])) as CryptoKeyPair);
   const asPublicBytes = new Uint8Array((await crypto.subtle.exportKey("raw", localKeyPair.publicKey)) as ArrayBuffer);
   const deriveAlgorithm = { name: "ECDH", public: uaPublicKey } as unknown as SubtleCryptoDeriveKeyAlgorithm;
   const sharedSecret = new Uint8Array(await crypto.subtle.deriveBits(deriveAlgorithm, localKeyPair.privateKey, 256));
@@ -85,7 +97,7 @@ export async function encryptWebPushPayload(sub: PushSubscriptionInput, payloadJ
   const keyInfo = concatBytes(enc.encode("WebPush: info\0"), uaPublicBytes, asPublicBytes);
   const ikm = await hkdf(authSecret, sharedSecret, keyInfo, 32);
 
-  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const salt = opts?.salt ?? crypto.getRandomValues(new Uint8Array(16));
   const cek = await hkdf(salt, ikm, enc.encode("Content-Encoding: aes128gcm\0"), 16);
   const nonce = await hkdf(salt, ikm, enc.encode("Content-Encoding: nonce\0"), 12);
 

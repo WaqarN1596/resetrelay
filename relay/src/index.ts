@@ -12,6 +12,7 @@ import {
   listDevices,
   listEvents,
   listSubscriptions,
+  listSubscriptionsForCaller,
   recordDelivery,
   removeSubscriptionById,
   revokeDevice,
@@ -47,15 +48,44 @@ import {
 
 const MAX_BODY_BYTES = 16_384;
 
+const SECURITY_HEADERS: Record<string, string> = {
+  "X-Content-Type-Options": "nosniff",
+  "Referrer-Policy": "no-referrer",
+  "X-Frame-Options": "DENY",
+};
+
+const PWA_CSP =
+  "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'";
+
 function jsonResponse(body: unknown, status = 200, extraHeaders: HeadersInit = {}): Response {
   return new Response(JSON.stringify(body), {
     status,
     headers: {
       "Content-Type": "application/json; charset=utf-8",
       "Cache-Control": status === 200 ? "public, max-age=30" : "no-store",
-      "X-Content-Type-Options": "nosniff",
+      ...SECURITY_HEADERS,
       ...extraHeaders,
     },
+  });
+}
+
+function withAssetSecurityHeaders(response: Response, pathname: string): Response {
+  const headers = new Headers(response.headers);
+  for (const [k, v] of Object.entries(SECURITY_HEADERS)) {
+    headers.set(k, v);
+  }
+  const contentType = headers.get("content-type") ?? "";
+  if (contentType.includes("text/html") || pathname === "/" || pathname === "/index.html") {
+    headers.set("Content-Security-Policy", PWA_CSP);
+    headers.set("Cache-Control", "no-cache");
+  } else if (pathname === "/sw.js") {
+    headers.set("Cache-Control", "no-cache");
+    headers.set("Service-Worker-Allowed", "/");
+  }
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
   });
 }
 
@@ -213,61 +243,59 @@ export async function runScheduledPoll(env: Env, nowDate = new Date()): Promise<
   const notif = notificationForState(nextSnap, prefs);
   if (!notif) return { polled: due, notified: false };
 
-  const alreadySent = await hasDelivery(env.DB, notif.dedupKey);
-  if (alreadySent) return { polled: due, notified: false };
-
+  // Track delivery deduplication and retry eligibility INDEPENDENTLY per destination & channel
+  // so a successful Web Push to Device A never suppresses retrying Device B or ntfy (and vice versa).
   const vapid = getVapidConfig(env);
   let deliveredCount = 0;
-  let attemptedCount = 0;
 
   if (vapid) {
     const subs = await listSubscriptions(env.DB);
     for (const sub of subs) {
       if (!sub.categories.includes(notif.category)) continue;
-      attemptedCount += 1;
+      const wpDedupKey = `${notif.dedupKey}:wp:${sub.id}`;
+      if (await hasDelivery(env.DB, wpDedupKey)) continue;
       try {
         const res = await sendWebPush(
           sub,
           { title: notif.title, body: notif.body, url: notif.url, category: notif.category },
           vapid
         );
-        if (res.ok) deliveredCount += 1;
-        if (res.expired) {
+        if (res.ok) {
+          deliveredCount += 1;
+          await recordDelivery(env.DB, wpDedupKey, notif.category, "webpush", "sent", nowIso);
+        } else if (res.expired) {
           await removeSubscriptionById(env.DB, sub.id);
         }
       } catch {
-        // Isolate per-subscription failure so other devices / ntfy still receive the alert.
+        // Leave wpDedupKey unrecorded so the next poll retries only this failed destination.
       }
     }
   }
 
   if (prefs.ntfyEnabled && env.NTFY_SERVER_URL && env.NTFY_TOPIC) {
-    attemptedCount += 1;
-    try {
-      const res = await sendRelayNtfy({
-        serverUrl: env.NTFY_SERVER_URL,
-        topic: env.NTFY_TOPIC,
-        bearerToken: env.NTFY_BEARER_TOKEN,
-        title: notif.title,
-        body: notif.body,
-        clickUrl: notif.url,
-        userAgent: env.USER_AGENT,
-      });
-      if (res.ok) deliveredCount += 1;
-    } catch {
-      // Preserve retry eligibility if no delivery channel succeeded.
+    const ntfyDedupKey = `${notif.dedupKey}:ntfy`;
+    if (!(await hasDelivery(env.DB, ntfyDedupKey))) {
+      try {
+        const res = await sendRelayNtfy({
+          serverUrl: env.NTFY_SERVER_URL,
+          topic: env.NTFY_TOPIC,
+          bearerToken: env.NTFY_BEARER_TOKEN,
+          title: notif.title,
+          body: notif.body,
+          clickUrl: notif.url,
+          userAgent: env.USER_AGENT,
+        });
+        if (res.ok) {
+          deliveredCount += 1;
+          await recordDelivery(env.DB, ntfyDedupKey, notif.category, "ntfy", "sent", nowIso);
+        }
+      } catch {
+        // Leave ntfyDedupKey unrecorded so ntfy retries independently on the next poll.
+      }
     }
   }
 
-  // Only record dedupKey if at least one channel succeeded (or no channels are configured/subscribed).
-  if (attemptedCount === 0) {
-    return { polled: due, notified: false };
-  }
-  if (deliveredCount > 0) {
-    await recordDelivery(env.DB, notif.dedupKey, notif.category, "fanout", "sent", nowIso);
-    return { polled: due, notified: true };
-  }
-  return { polled: due, notified: false };
+  return { polled: due, notified: deliveredCount > 0 };
 }
 
 export default {
@@ -324,7 +352,7 @@ export default {
           headers: {
             ETag: etag,
             "Cache-Control": "public, max-age=30",
-            "X-Content-Type-Options": "nosniff",
+            ...SECURITY_HEADERS,
           },
         });
       }
@@ -334,7 +362,7 @@ export default {
           "Content-Type": "application/json; charset=utf-8",
           "Cache-Control": "public, max-age=30",
           ETag: etag,
-          "X-Content-Type-Options": "nosniff",
+          ...SECURITY_HEADERS,
         },
       });
     }
@@ -411,6 +439,14 @@ export default {
       }
     }
 
+    if (path === "/api/v1/subscriptions" && request.method === "GET") {
+      const auth = await authenticateDeviceOrOwner(request, env);
+      if (!auth) return jsonResponse({ error: "Unauthorized" }, 401);
+      const deviceId = auth.role === "device" ? auth.deviceId : null;
+      const subscriptions = await listSubscriptionsForCaller(env.DB, deviceId);
+      return jsonResponse({ role: auth.role, subscriptions }, 200, { "Cache-Control": "no-store" });
+    }
+
     if (path === "/api/v1/subscriptions" && request.method === "POST") {
       const auth = await authenticateDeviceOrOwner(request, env);
       if (!auth) return jsonResponse({ error: "Unauthorized" }, 401);
@@ -449,37 +485,69 @@ export default {
     }
 
     if (path === "/api/v1/test-notification" && request.method === "POST") {
-      if (!(await isOwnerRequest(request, env))) return jsonResponse({ error: "Unauthorized" }, 401);
+      const auth = await authenticateDeviceOrOwner(request, env);
+      if (!auth) return jsonResponse({ error: "Unauthorized" }, 401);
       const vapid = getVapidConfig(env);
       let webPushSent = 0;
+      let expiredRemoved = 0;
       if (vapid) {
-        const subs = await listSubscriptions(env.DB);
-        for (const sub of subs) {
-          const r = await sendWebPush(sub, { title: "ResetRelay Relay — Test", body: "Web Push delivery is configured correctly.", url: "https://codex-reset.com/" }, vapid);
-          if (r.ok) webPushSent += 1;
-          if (r.expired) await removeSubscriptionById(env.DB, sub.id);
+        const allSubs = await listSubscriptions(env.DB);
+        // Paired devices may only send a test push to their own subscription; owners test all active destinations.
+        const targets = auth.role === "owner" ? allSubs : allSubs.filter((s) => s.deviceId === auth.deviceId);
+        for (const sub of targets) {
+          try {
+            const r = await sendWebPush(
+              sub,
+              {
+                title: "ResetRelay Relay — Test",
+                body: "Web Push delivery is configured. Visible display depends on device notification settings.",
+                url: "/#alerts",
+                category: "test",
+              },
+              vapid
+            );
+            if (r.ok) webPushSent += 1;
+            if (r.expired) {
+              expiredRemoved += 1;
+              await removeSubscriptionById(env.DB, sub.id);
+            }
+          } catch {
+            // Do not crash test handler on transient push-service error
+          }
         }
       }
       let ntfySent = false;
-      const prefs = await getPreferences(env.DB);
-      if (prefs.ntfyEnabled && env.NTFY_SERVER_URL && env.NTFY_TOPIC) {
-        const r = await sendRelayNtfy({
-          serverUrl: env.NTFY_SERVER_URL,
-          topic: env.NTFY_TOPIC,
-          bearerToken: env.NTFY_BEARER_TOKEN,
-          title: "ResetRelay Relay — Test",
-          body: "Optional ntfy relay delivery is configured correctly.",
-          clickUrl: "https://codex-reset.com/",
-          userAgent: env.USER_AGENT,
-        });
-        ntfySent = r.ok;
+      if (auth.role === "owner") {
+        const prefs = await getPreferences(env.DB);
+        if (prefs.ntfyEnabled && env.NTFY_SERVER_URL && env.NTFY_TOPIC) {
+          try {
+            const r = await sendRelayNtfy({
+              serverUrl: env.NTFY_SERVER_URL,
+              topic: env.NTFY_TOPIC,
+              bearerToken: env.NTFY_BEARER_TOKEN,
+              title: "ResetRelay Relay — Test",
+              body: "Optional ntfy relay delivery is configured correctly.",
+              clickUrl: "https://codex-reset.com/",
+              userAgent: env.USER_AGENT,
+            });
+            ntfySent = r.ok;
+          } catch {
+            ntfySent = false;
+          }
+        }
       }
-      return jsonResponse({ accepted: true, webPushSent, ntfySent }, 200, { "Cache-Control": "no-store" });
+      return jsonResponse({ accepted: true, webPushSent, expiredRemoved, ntfySent }, 200, { "Cache-Control": "no-store" });
     }
 
-    // Serve static PWA placeholder assets
+    // Reject unknown API routes with JSON 404 (never fall through to SPA index.html)
+    if (path.startsWith("/api/")) {
+      return jsonResponse({ error: "Not found" }, 404);
+    }
+
+    // Serve static PWA assets with security headers & safe caching
     if (env.ASSETS) {
-      return env.ASSETS.fetch(request);
+      const assetResp = await env.ASSETS.fetch(request);
+      return withAssetSecurityHeaders(assetResp, path);
     }
     return jsonResponse({ error: "Not found" }, 404);
   },
