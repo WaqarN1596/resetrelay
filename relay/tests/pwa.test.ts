@@ -245,4 +245,30 @@ describe("ResetRelay Mobile PWA helpers & RULES.md parity", () => {
       .reduce((acc, f) => acc + fs.statSync(path.join(publicDir, f)).size, 0);
     expect(codeBytes).toBeLessThan(90_000);
   });
+
+  it("wires Deploy to Cloudflare defaults, collapsed diagnostics, and safe #pair= hash intake", () => {
+    const pkg = JSON.parse(fs.readFileSync(path.resolve(publicDir, "../package.json"), "utf8"));
+    expect(pkg.scripts.deploy).toContain("wrangler d1 migrations apply DB --remote");
+    expect(pkg.scripts.deploy).toContain("wrangler deploy");
+
+    const envExample = fs.readFileSync(path.resolve(publicDir, "../.env.example"), "utf8");
+    expect(envExample).toMatch(/^OWNER_TOKEN=/m);
+    expect(envExample).toMatch(/^VAPID_PUBLIC_KEY=$/m);
+    expect(envExample).toMatch(/^VAPID_PRIVATE_KEY=$/m);
+
+    const html = fs.readFileSync(path.join(publicDir, "index.html"), "utf8");
+    expect(html).toContain("Diagnostics &amp; technical details");
+    expect(html).toContain("<details>");
+
+    const appJs = fs.readFileSync(path.join(publicDir, "app.js"), "utf8");
+    expect(appJs).toContain("intakePairingFragment");
+    expect(appJs).toContain('history.replaceState(null, "", "#alerts")');
+    expect(appJs).toContain("not yet consumed");
+    expect(appJs).toContain("state.pendingPairCode = null");
+    expect(appJs).toContain("Copy Pairing Code");
+    expect(appJs).not.toMatch(/\bonclick\s*:/);
+    // Must not auto-invoke pairWithCode inside intakePairingFragment
+    const intakeSlice = appJs.slice(appJs.indexOf("function intakePairingFragment"));
+    expect(intakeSlice.slice(0, intakeSlice.indexOf("// --- Boot ---"))).not.toContain("pairWithCode(");
+  });
 });

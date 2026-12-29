@@ -1,5 +1,6 @@
 import {
   claimPairingToken,
+  clearAllSubscriptions,
   createDevice,
   createPairingToken,
   deleteSubscription,
@@ -8,6 +9,7 @@ import {
   getPreferences,
   getProviderStates,
   getSnapshot,
+  getStoredVapidKeys,
   hasDelivery,
   listDevices,
   listEvents,
@@ -18,6 +20,8 @@ import {
   revokeDevice,
   savePreferences,
   saveSnapshot,
+  saveStoredVapidKeys,
+  saveStoredVapidKeysIfAbsent,
   setMeta,
   upsertEvents,
   upsertProviderState,
@@ -25,7 +29,7 @@ import {
 } from "./db";
 import { buildSnapshot, notificationForState } from "./engine";
 import { sendRelayNtfy } from "./notifications/ntfy";
-import { sendWebPush, type VapidConfig } from "./notifications/webpush";
+import { generateVapidKeyPair, sendWebPush, type VapidConfig } from "./notifications/webpush";
 import { fetchCodexReset, fetchCodexResets, fetchGptResets, fetchTiboSay, HttpStatusError } from "./providers";
 import {
   extractBearerToken,
@@ -89,12 +93,26 @@ function withAssetSecurityHeaders(response: Response, pathname: string): Respons
   });
 }
 
-function getVapidConfig(env: Env): VapidConfig | null {
-  if (!env.VAPID_PUBLIC_KEY || !env.VAPID_PRIVATE_KEY || !env.VAPID_SUBJECT) return null;
+async function resolveVapidConfig(env: Env): Promise<{ config: VapidConfig; source: "secret" | "d1" } | null> {
+  if (env.VAPID_PUBLIC_KEY && env.VAPID_PRIVATE_KEY) {
+    return {
+      config: {
+        publicKey: env.VAPID_PUBLIC_KEY,
+        privateKey: env.VAPID_PRIVATE_KEY,
+        subject: env.VAPID_SUBJECT || "mailto:admin@resetrelay.invalid",
+      },
+      source: "secret",
+    };
+  }
+  const stored = await getStoredVapidKeys(env.DB);
+  if (!stored) return null;
   return {
-    publicKey: env.VAPID_PUBLIC_KEY,
-    privateKey: env.VAPID_PRIVATE_KEY,
-    subject: env.VAPID_SUBJECT,
+    config: {
+      publicKey: stored.publicKey,
+      privateKey: stored.privateKey,
+      subject: env.VAPID_SUBJECT || stored.subject,
+    },
+    source: "d1",
   };
 }
 
@@ -245,7 +263,8 @@ export async function runScheduledPoll(env: Env, nowDate = new Date()): Promise<
 
   // Track delivery deduplication and retry eligibility INDEPENDENTLY per destination & channel
   // so a successful Web Push to Device A never suppresses retrying Device B or ntfy (and vice versa).
-  const vapid = getVapidConfig(env);
+  const vapidResolved = await resolveVapidConfig(env);
+  const vapid = vapidResolved?.config ?? null;
   let deliveredCount = 0;
 
   if (vapid) {
@@ -330,11 +349,15 @@ export default {
     }
 
     if (request.method === "GET" && path === "/api/v1/capabilities") {
+      const vapid = await resolveVapidConfig(env);
       return jsonResponse({
+        relayId: "resetrelay-relay",
         apiVersion: "v1",
         relayVersion: env.RELAY_VERSION,
-        webPushEnabled: getVapidConfig(env) !== null,
-        vapidPublicKey: env.VAPID_PUBLIC_KEY ?? null,
+        initialized: vapid !== null,
+        vapidSource: vapid?.source ?? null,
+        webPushEnabled: vapid !== null,
+        vapidPublicKey: vapid?.config.publicKey ?? null,
         ntfyConfigured: Boolean(env.NTFY_SERVER_URL && env.NTFY_TOPIC),
         categories: ALL_CATEGORIES,
         attribution: "https://codex-reset.com/",
@@ -389,6 +412,90 @@ export default {
     }
 
     // --- Owner-only management endpoints ---
+    if (request.method === "POST" && path === "/api/v1/admin/initialize") {
+      if (!(await isOwnerRequest(request, env))) return jsonResponse({ error: "Unauthorized" }, 401);
+      const existing = await resolveVapidConfig(env);
+      if (existing) {
+        return jsonResponse(
+          {
+            initialized: true,
+            created: false,
+            vapidSource: existing.source,
+            vapidPublicKey: existing.config.publicKey,
+            relayId: "resetrelay-relay",
+            apiVersion: "v1",
+            relayVersion: env.RELAY_VERSION,
+          },
+          200,
+          { "Cache-Control": "no-store" }
+        );
+      }
+      const subject = env.VAPID_SUBJECT || "mailto:admin@resetrelay.invalid";
+      const generated = await generateVapidKeyPair(subject);
+      const inserted = await saveStoredVapidKeysIfAbsent(env.DB, {
+        publicKey: generated.publicKey,
+        privateKey: generated.privateKey,
+        subject: generated.subject,
+        generatedAt: nowIso,
+      });
+      if (!inserted) {
+        const winner = await resolveVapidConfig(env);
+        if (winner) {
+          return jsonResponse(
+            {
+              initialized: true,
+              created: false,
+              vapidSource: winner.source,
+              vapidPublicKey: winner.config.publicKey,
+              relayId: "resetrelay-relay",
+              apiVersion: "v1",
+              relayVersion: env.RELAY_VERSION,
+            },
+            200,
+            { "Cache-Control": "no-store" }
+          );
+        }
+      }
+      return jsonResponse(
+        {
+          initialized: true,
+          created: true,
+          vapidSource: "d1",
+          vapidPublicKey: generated.publicKey,
+          relayId: "resetrelay-relay",
+          apiVersion: "v1",
+          relayVersion: env.RELAY_VERSION,
+        },
+        201,
+        { "Cache-Control": "no-store" }
+      );
+    }
+
+    if (request.method === "POST" && path === "/api/v1/admin/rotate-vapid") {
+      if (!(await isOwnerRequest(request, env))) return jsonResponse({ error: "Unauthorized" }, 401);
+      if (env.VAPID_PUBLIC_KEY && env.VAPID_PRIVATE_KEY) {
+        return jsonResponse(
+          { error: "VAPID keys are managed by Worker secrets. Update VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY via Cloudflare Dashboard or wrangler secret put." },
+          409,
+          { "Cache-Control": "no-store" }
+        );
+      }
+      const subject = env.VAPID_SUBJECT || "mailto:admin@resetrelay.invalid";
+      const generated = await generateVapidKeyPair(subject);
+      await saveStoredVapidKeys(env.DB, {
+        publicKey: generated.publicKey,
+        privateKey: generated.privateKey,
+        subject: generated.subject,
+        generatedAt: nowIso,
+      });
+      await clearAllSubscriptions(env.DB);
+      return jsonResponse(
+        { rotated: true, vapidSource: "d1", vapidPublicKey: generated.publicKey },
+        200,
+        { "Cache-Control": "no-store" }
+      );
+    }
+
     if (request.method === "POST" && path === "/api/v1/pairing") {
       if (!(await isOwnerRequest(request, env))) return jsonResponse({ error: "Unauthorized" }, 401);
       const body = await readJsonBody(request);
@@ -487,7 +594,7 @@ export default {
     if (path === "/api/v1/test-notification" && request.method === "POST") {
       const auth = await authenticateDeviceOrOwner(request, env);
       if (!auth) return jsonResponse({ error: "Unauthorized" }, 401);
-      const vapid = getVapidConfig(env);
+      const vapid = (await resolveVapidConfig(env))?.config ?? null;
       let webPushSent = 0;
       let expiredRemoved = 0;
       if (vapid) {

@@ -323,3 +323,50 @@ export async function listSubscriptionsForCaller(
 export async function removeSubscriptionById(db: D1Database, id: string): Promise<void> {
   await db.prepare("DELETE FROM subscriptions WHERE id = ?").bind(id).run();
 }
+
+export async function clearAllSubscriptions(db: D1Database): Promise<void> {
+  await db.prepare("DELETE FROM subscriptions").run();
+}
+
+export interface StoredVapidKeys {
+  publicKey: string;
+  privateKey: string;
+  subject: string;
+  generatedAt: string;
+}
+
+export async function getStoredVapidKeys(db: D1Database): Promise<StoredVapidKeys | null> {
+  const raw = await getMeta(db, "vapid_keypair");
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as Partial<StoredVapidKeys>;
+    if (typeof parsed.publicKey === "string" && typeof parsed.privateKey === "string" && typeof parsed.subject === "string") {
+      return {
+        publicKey: parsed.publicKey,
+        privateKey: parsed.privateKey,
+        subject: parsed.subject,
+        generatedAt: typeof parsed.generatedAt === "string" ? parsed.generatedAt : "",
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export async function saveStoredVapidKeys(db: D1Database, keys: StoredVapidKeys): Promise<void> {
+  await setMeta(db, "vapid_keypair", JSON.stringify(keys), keys.generatedAt);
+}
+
+/**
+ * Atomically inserts a generated VAPID keypair only if none is currently stored.
+ * Returns true if this caller won the race and inserted, or false if another
+ * concurrent initializer already wrote one.
+ */
+export async function saveStoredVapidKeysIfAbsent(db: D1Database, keys: StoredVapidKeys): Promise<boolean> {
+  const res = await db
+    .prepare("INSERT OR IGNORE INTO meta (key, value, updated_at) VALUES (?, ?, ?)")
+    .bind("vapid_keypair", JSON.stringify(keys), keys.generatedAt)
+    .run();
+  return (res.meta?.changes ?? 0) > 0;
+}

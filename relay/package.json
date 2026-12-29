@@ -7,6 +7,7 @@
   "license": "MIT",
   "scripts": {
     "dev": "wrangler dev",
+    "deploy": "npx wrangler d1 migrations apply DB --remote && npx wrangler deploy",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
@@ -16,8 +17,9 @@
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^4.20250617.0",
+    "@types/node": "^22.20.8",
     "typescript": "^5.8.3",
-    "vitest": "^3.2.4",
+    "vitest": "^5.1.2",
     "wrangler": "^4.20.0"
   }
 }

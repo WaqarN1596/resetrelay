@@ -9,7 +9,7 @@ ResetRelay is designed to run locally on your Mac with minimal data collection.
 
 ## Optional Self-Hosted Cloudflare Relay (`relay/`, V0.6-B)
 If you choose to deploy `relay/` under **your own Cloudflare account**:
-- Stored in **your own** Cloudflare D1 database: public reset forecasts/events, provider cache metadata (`ETag`, hashes, timestamps), notification preferences, hashed device/pairing tokens, delivery deduplication keys, and Web Push subscription endpoints/encryption keys (removed when a device is revoked or returns `404`/`410`).
+- Stored in **your own** Cloudflare D1 database: public reset forecasts/events, provider cache metadata (`ETag`, hashes, timestamps), notification preferences, hashed device/pairing tokens, delivery deduplication keys, Web Push subscription endpoints/encryption keys (removed when a device is revoked or returns `404`/`410`), and — if you leave `VAPID_*` secrets blank — a unique auto-generated P-256 VAPID keypair (`meta.vapid_keypair`) used strictly to sign your Worker's Web Push requests. Private keys are never returned by any HTTP endpoint.
 - If you additionally enable optional `ntfy` on the relay, your relay sends public alert text and optional source links to your configured HTTPS `ntfy` server.
 - **Never sent to or stored in the relay:** Codex credentials, session tokens, browser cookies, email addresses, personal usage limits, banked reset IDs, or auto-redemption authorization.
 - **Optional Mobile PWA (`relay/public/`, V0.6-C):** Served directly from your own Cloudflare Worker origin with zero external fonts, analytics, or third-party scripts. The Service Worker caches static assets and **only** public `GET /api/v1/snapshot` and `GET /api/v1/events` responses for offline viewing. Auth/pairing/preference/subscription endpoints are **never** cached by the Service Worker. Pairing/owner tokens are stored only in your browser's `localStorage` on explicit action and cleared on Disconnect.
@@ -27,7 +27,8 @@ If you **explicitly enable** optional personal phone notifications via `ntfy`, R
 
 ## Local Storage
 - **Preferences**: Stored in macOS `UserDefaults` (excluding tokens).
-- **Optional `ntfy` Bearer token**: Stored in your **macOS Keychain** (`kSecAttrAccessibleAfterFirstUnlock`).
+- **Optional `ntfy` Bearer token & Relay `OWNER_TOKEN`**: Stored in your **macOS Keychain** (`kSecAttrAccessibleAfterFirstUnlock`), never in `UserDefaults`, JSON caches, QR codes, or URLs.
+- **Phone pairing QR codes (`#pair=<code>`)**: Place the single-use, 10-minute pairing code in the URL hash fragment so browsers never transmit it in HTTP requests or access logs. `OWNER_TOKEN` is never included in pairing URLs or QR codes.
 - **Cached events & notification ledger**: Stored locally as JSON at `~/Library/Application Support/ResetRadar/radar_state.json`.
 
 ## Accounts & Credentials

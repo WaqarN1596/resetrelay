@@ -808,6 +808,11 @@ public struct UserPreferences: Codable, Equatable, Sendable {
     public var phoneNotifyAutoRedemption: Bool = true
     public var phoneNotifyBankedExpiry: Bool = true
     public var allowInsecureLocalNtfy: Bool = false
+    public var relayEnabled: Bool = false
+    public var relayURL: String = ""
+    public var relayUseCachedSnapshots: Bool = true
+    public var relayHandlesPublicNtfy: Bool = false
+    public var allowInsecureLocalRelay: Bool = false
 
     public init() {}
 
@@ -846,6 +851,11 @@ public struct UserPreferences: Codable, Equatable, Sendable {
         phoneNotifyAutoRedemption = try c.decodeIfPresent(Bool.self, forKey: .phoneNotifyAutoRedemption) ?? true
         phoneNotifyBankedExpiry = try c.decodeIfPresent(Bool.self, forKey: .phoneNotifyBankedExpiry) ?? true
         allowInsecureLocalNtfy = try c.decodeIfPresent(Bool.self, forKey: .allowInsecureLocalNtfy) ?? false
+        relayEnabled = try c.decodeIfPresent(Bool.self, forKey: .relayEnabled) ?? false
+        relayURL = try c.decodeIfPresent(String.self, forKey: .relayURL) ?? ""
+        relayUseCachedSnapshots = try c.decodeIfPresent(Bool.self, forKey: .relayUseCachedSnapshots) ?? true
+        relayHandlesPublicNtfy = try c.decodeIfPresent(Bool.self, forKey: .relayHandlesPublicNtfy) ?? false
+        allowInsecureLocalRelay = try c.decodeIfPresent(Bool.self, forKey: .allowInsecureLocalRelay) ?? false
     }
 
     public func isProviderEnabled(_ id: ProviderID) -> Bool {

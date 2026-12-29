@@ -57,11 +57,24 @@ final class RadarController: ObservableObject {
             KeychainStore.saveToken(ntfyBearerToken)
         }
     }
+    @Published var relayOwnerToken: String = "" {
+        didSet {
+            KeychainStore.saveToken(relayOwnerToken, account: "relayOwnerToken")
+        }
+    }
+    @Published private(set) var relayConnected: Bool = false
+    @Published private(set) var relayStatusMessage: String?
+    @Published private(set) var relayIsWorking: Bool = false
+    @Published private(set) var relayDevices: [RelayDeviceRecord] = []
+    @Published private(set) var relayPairingResult: RelayPairingResult?
+    @Published private(set) var relayNtfyConfigured: Bool = false
+    @Published private(set) var relayWebPushEnabled: Bool = false
     @Published private(set) var phoneTestStatus: String?
 
     var onStateUpdated: ((ResetSnapshot) -> Void)?
 
     private let httpClient: HTTPFetching
+    private let relayClient: RelayClient
     private let personalClient: PersonalCodexFetching
     private let redemptionExecutor: AutoRedemptionExecuting
     private let providers: [ResetDataProvider]
@@ -73,6 +86,8 @@ final class RadarController: ObservableObject {
     private var providerStatuses: [ProviderID: SourceStatus] = [:]
     private var lastProviderFetchAttempt: [ProviderID: Date] = [:]
     private var lastProviderResults: [ProviderID: ProviderFetchResult] = [:]
+    private var lastRelayETag: String?
+    private var lastRelaySnapshot: ResetSnapshot?
     private var lastFullHistoryFetchAt: Date?
     private var lastPersonalFetchAt: Date?
     private var pollTimer: Timer?
@@ -100,8 +115,10 @@ final class RadarController: ObservableObject {
         self.personalResetEvents = loadedState.personalResetEvents
         self.redemptionLedger = loadedState.redemptionLedger
         self.ntfyBearerToken = KeychainStore.loadToken()
+        self.relayOwnerToken = KeychainStore.loadToken(account: "relayOwnerToken")
 
         self.httpClient = URLSessionHTTPClient()
+        self.relayClient = RelayClient()
         let cliClient = CodexCLIClient()
         self.personalClient = cliClient
         self.redemptionExecutor = cliClient
@@ -123,6 +140,32 @@ final class RadarController: ObservableObject {
             }
         }
     }
+
+    #if DEBUG
+    /// Lightweight in-memory initializer for SwiftUI previews and sanitized screenshot rendering.
+    /// Does not read/write UserDefaults, Keychain, or disk caches.
+    init(
+        snapshotForPreview: ResetSnapshot,
+        personalForPreview: PersonalAccountSnapshot,
+        personalEnabled: Bool
+    ) {
+        var previewPrefs = UserPreferences()
+        previewPrefs.personalIntegrationEnabled = personalEnabled
+        previewPrefs.bankedExpiryRemindersEnabled = true
+        self.preferences = previewPrefs
+        self.persisted = PersistedRadarState()
+        self.snapshot = snapshotForPreview
+        self.personalSnapshot = personalForPreview
+        self.personalResetEvents = []
+        self.redemptionLedger = []
+        self.httpClient = URLSessionHTTPClient()
+        self.relayClient = RelayClient()
+        let cliClient = CodexCLIClient()
+        self.personalClient = cliClient
+        self.redemptionExecutor = cliClient
+        self.providers = []
+    }
+    #endif
 
     func start() {
         notifications.onAuthorizationBecameAvailable = { [weak self] in
@@ -807,7 +850,17 @@ final class RadarController: ObservableObject {
             recordNotificationFailure(key: key, now: now)
         }
 
-        if let cat = target.state.notificationCategory,
+        // Prevent duplicate public ntfy alerts ONLY when the user's self-hosted relay
+        // is reachable AND configured to deliver public alerts (ntfy or Web Push).
+        let relaySuppressesPublicNtfy = RelayAlertPolicy.shouldSuppressLocalPublicNtfy(
+            relayEnabled: preferences.relayEnabled,
+            relayHandlesPublicNtfy: preferences.relayHandlesPublicNtfy,
+            relayReachable: relayConnected,
+            relayNtfyConfigured: relayNtfyConfigured,
+            relayWebPushEnabled: relayWebPushEnabled
+        )
+        if !relaySuppressesPublicNtfy,
+           let cat = target.state.notificationCategory,
            preferences.isPhoneNotificationEnabled(cat) {
             let copy = notifications.notificationContent(for: target.state, snapshot: target)
             let server = preferences.ntfyServerURL
@@ -860,6 +913,63 @@ final class RadarController: ObservableObject {
         defer { isRefreshing = false }
 
         let now = Date()
+
+        // Optional: consume cached public snapshot from user's own Cloudflare relay
+        // to avoid duplicate upstream polling. Falls back seamlessly to direct providers
+        // if unavailable, stale, or invalid.
+        if preferences.relayEnabled && preferences.relayUseCachedSnapshots && !preferences.relayURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !requestHistory {
+            let outcome = await relayClient.fetchSnapshot(
+                rawURL: preferences.relayURL,
+                etag: lastRelayETag,
+                allowInsecureLocal: preferences.allowInsecureLocalRelay,
+                now: now
+            )
+            switch outcome {
+            case .notModified:
+                relayConnected = true
+                if let cachedRelaySnap = lastRelaySnapshot {
+                    _ = await deliverPublicNotificationIfEligible(for: cachedRelaySnap, now: now)
+                }
+                updateCountdownTimerIfNeeded()
+                return
+            case let .fresh(relaySnap, etag):
+                relayConnected = true
+                lastRelayETag = etag
+                lastRelaySnapshot = relaySnap
+                relayStatusMessage = "Using fresh cached snapshot from relay"
+                let previousState = snapshot.state
+                let submittedNotif = await deliverPublicNotificationIfEligible(for: relaySnap, now: now)
+                var shouldPersist = submittedNotif
+                if !persisted.hasCompletedInitialSync {
+                    persisted.hasCompletedInitialSync = true
+                    if let latestID = relaySnap.lastConfirmedReset?.canonicalIdentity {
+                        persisted.lastSeenResetID = latestID
+                    }
+                    shouldPersist = true
+                }
+                if !snapshot.isSemanticallyEqual(to: relaySnap) {
+                    snapshot = relaySnap
+                    onStateUpdated?(relaySnap)
+                    shouldPersist = true
+                } else {
+                    snapshot.sourceStatuses = relaySnap.sourceStatuses
+                }
+                if shouldPersist {
+                    trimPersistedKeys()
+                    persisted.snapshot = relaySnap
+                    store.save(persisted)
+                }
+                updateCountdownTimerIfNeeded()
+                if previousState != relaySnap.state {
+                    rescheduleTimer()
+                }
+                return
+            case let .staleOrUnavailable(reason):
+                relayConnected = false
+                relayStatusMessage = "Relay unavailable (\(reason)) — using direct providers."
+            }
+        }
+
         let shouldFetchHistory = requestHistory
             || !persisted.hasCompletedInitialSync
             || (lastFullHistoryFetchAt.map { now.timeIntervalSince($0) >= Self.historyRefreshInterval } ?? true)
@@ -1055,6 +1165,105 @@ final class RadarController: ObservableObject {
 
         if previousState != newSnapshot.state {
             rescheduleTimer()
+        }
+    }
+
+    // MARK: - Self-Hosted Relay Connection & Secure Phone Pairing (Reusable by V0.7-B Onboarding)
+
+    func connectRelay() {
+        let url = preferences.relayURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        let token = relayOwnerToken.trimmingCharacters(in: .whitespacesAndNewlines)
+        let allowLocal = preferences.allowInsecureLocalRelay
+        relayIsWorking = true
+        relayStatusMessage = "Verifying relay…"
+        let client = self.relayClient
+        Task { @MainActor in
+            defer { self.relayIsWorking = false }
+            do {
+                let verified = try await client.verifyAndInitialize(rawURL: url, ownerToken: token, allowInsecureLocal: allowLocal)
+                self.preferences.relayURL = verified.baseURL.absoluteString
+                self.preferences.relayEnabled = true
+                self.relayConnected = true
+                self.relayNtfyConfigured = verified.capabilities.ntfyConfigured
+                self.relayWebPushEnabled = verified.capabilities.webPushEnabled || verified.initResult.initialized
+                self.lastRelayETag = nil
+                self.relayStatusMessage = "Connected (v\(verified.capabilities.relayVersion) · VAPID: \(verified.initResult.vapidSource))"
+                await self.refreshRelayDevicesAsync()
+            } catch {
+                self.relayConnected = false
+                self.relayStatusMessage = error.localizedDescription
+            }
+        }
+    }
+
+    func disconnectRelay() {
+        preferences.relayEnabled = false
+        preferences.relayHandlesPublicNtfy = false
+        relayConnected = false
+        relayNtfyConfigured = false
+        relayWebPushEnabled = false
+        relayOwnerToken = ""
+        relayDevices = []
+        relayPairingResult = nil
+        lastRelayETag = nil
+        lastRelaySnapshot = nil
+        relayStatusMessage = "Disconnected. Direct provider monitoring remains active."
+    }
+
+    func refreshRelayDevices() {
+        Task { @MainActor in
+            await refreshRelayDevicesAsync()
+        }
+    }
+
+    private func refreshRelayDevicesAsync() async {
+        guard !preferences.relayURL.isEmpty, !relayOwnerToken.isEmpty else { return }
+        do {
+            relayDevices = try await relayClient.listDevices(
+                rawURL: preferences.relayURL,
+                ownerToken: relayOwnerToken,
+                allowInsecureLocal: preferences.allowInsecureLocalRelay
+            )
+        } catch {
+            relayStatusMessage = error.localizedDescription
+        }
+    }
+
+    func createPhonePairingCode(label: String = "Phone") {
+        let url = preferences.relayURL
+        let token = relayOwnerToken
+        let allowLocal = preferences.allowInsecureLocalRelay
+        relayIsWorking = true
+        let client = self.relayClient
+        Task { @MainActor in
+            defer { self.relayIsWorking = false }
+            do {
+                let result = try await client.createPairingCode(rawURL: url, ownerToken: token, label: label, allowInsecureLocal: allowLocal)
+                self.relayPairingResult = result
+                self.relayStatusMessage = "Pairing code generated (single-use, expires in 10 min)."
+            } catch {
+                self.relayStatusMessage = error.localizedDescription
+            }
+        }
+    }
+
+    func clearPairingCode() {
+        relayPairingResult = nil
+    }
+
+    func revokeRelayDevice(_ deviceID: String) {
+        let url = preferences.relayURL
+        let token = relayOwnerToken
+        let allowLocal = preferences.allowInsecureLocalRelay
+        let client = self.relayClient
+        Task { @MainActor in
+            do {
+                try await client.revokeDevice(rawURL: url, ownerToken: token, deviceId: deviceID, allowInsecureLocal: allowLocal)
+                await self.refreshRelayDevicesAsync()
+                self.relayStatusMessage = "Device revoked."
+            } catch {
+                self.relayStatusMessage = error.localizedDescription
+            }
         }
     }
 

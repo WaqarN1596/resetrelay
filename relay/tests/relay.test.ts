@@ -83,6 +83,13 @@ function createMockD1() {
     };
 
     const runWrite = () => {
+      if (sql.startsWith("INSERT OR IGNORE INTO meta")) {
+        if (!meta.has(args[0])) {
+          meta.set(args[0], { value: args[1], updated_at: args[2] });
+          return { meta: { changes: 1 } };
+        }
+        return { meta: { changes: 0 } };
+      }
       if (sql.startsWith("INSERT INTO meta")) {
         meta.set(args[0], { value: args[1], updated_at: args[2] });
         return { meta: { changes: 1 } };
@@ -141,6 +148,11 @@ function createMockD1() {
         const d = devices.get(args[1]);
         if (d) d.revoked_at = args[0];
         return { meta: { changes: d ? 1 : 0 } };
+      }
+      if (sql === "DELETE FROM subscriptions") {
+        const removed = subscriptions.size;
+        subscriptions.clear();
+        return { meta: { changes: removed } };
       }
       if (sql.startsWith("DELETE FROM subscriptions WHERE device_id = ?")) {
         let removed = 0;
@@ -944,5 +956,111 @@ describe("pairing, auth, subscriptions, and baseline poll suppression", () => {
       headers: { Authorization: `Bearer ${devToken}` },
     }), env);
     expect(testRes.status).toBe(200);
+  });
+
+  it("initializes and rotates per-deployment VAPID keys via owner-only endpoints without leaking private keys", async () => {
+    const db = createMockD1();
+    const env = makeEnv(db); // No VAPID_* secrets provided
+    const ownerAuth = { Authorization: `Bearer ${env.OWNER_TOKEN}` };
+
+    // Initially uninitialized
+    const cap0 = (await (await worker.fetch(new Request("https://relay.example/api/v1/capabilities"), env)).json()) as any;
+    expect(cap0.relayId).toBe("resetrelay-relay");
+    expect(cap0.initialized).toBe(false);
+    expect(cap0.vapidSource).toBeNull();
+    expect(cap0.webPushEnabled).toBe(false);
+
+    // Unauthenticated & device tokens cannot initialize
+    expect((await worker.fetch(new Request("https://relay.example/api/v1/admin/initialize", { method: "POST" }), env)).status).toBe(401);
+    const mintRes = await worker.fetch(new Request("https://relay.example/api/v1/pairing", {
+      method: "POST",
+      headers: { ...ownerAuth, "Content-Type": "application/json" },
+      body: JSON.stringify({ label: "Phone" }),
+    }), env);
+    const { pairingToken } = (await mintRes.json()) as { pairingToken: string };
+    const { deviceToken } = (await (await worker.fetch(new Request("https://relay.example/api/v1/pair/claim", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ pairingToken }),
+    }), env)).json()) as { deviceToken: string };
+    expect((await worker.fetch(new Request("https://relay.example/api/v1/admin/initialize", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${deviceToken}` },
+    }), env)).status).toBe(401);
+
+    // First owner initialize creates unique D1 P-256 keypair once and never returns private key
+    const init1Res = await worker.fetch(new Request("https://relay.example/api/v1/admin/initialize", {
+      method: "POST",
+      headers: ownerAuth,
+    }), env);
+    expect(init1Res.status).toBe(201);
+    const init1Text = await init1Res.text();
+    expect(init1Text).not.toContain("privateKey");
+    const init1 = JSON.parse(init1Text);
+    expect(init1.initialized).toBe(true);
+    expect(init1.created).toBe(true);
+    expect(init1.vapidSource).toBe("d1");
+    expect(typeof init1.vapidPublicKey).toBe("string");
+    expect(init1.vapidPublicKey.length).toBeGreaterThan(80);
+
+    // Second owner initialize is idempotent
+    const init2Res = await worker.fetch(new Request("https://relay.example/api/v1/admin/initialize", {
+      method: "POST",
+      headers: ownerAuth,
+    }), env);
+    expect(init2Res.status).toBe(200);
+    const init2 = (await init2Res.json()) as any;
+    expect(init2.created).toBe(false);
+    expect(init2.vapidPublicKey).toBe(init1.vapidPublicKey);
+
+    // Capabilities now report initialized D1 VAPID key
+    const cap1 = (await (await worker.fetch(new Request("https://relay.example/api/v1/capabilities"), env)).json()) as any;
+    expect(cap1.initialized).toBe(true);
+    expect(cap1.vapidSource).toBe("d1");
+    expect(cap1.webPushEnabled).toBe(true);
+    expect(cap1.vapidPublicKey).toBe(init1.vapidPublicKey);
+
+    // Register a subscription, then rotate VAPID -> new key & stale subscriptions cleared
+    await worker.fetch(new Request("https://relay.example/api/v1/subscriptions", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${deviceToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ endpoint: "https://web.push.apple.com/stale-sub", p256dh: "p", auth: "a" }),
+    }), env);
+    expect(db._stores.subscriptions.size).toBe(1);
+
+    const rotRes = await worker.fetch(new Request("https://relay.example/api/v1/admin/rotate-vapid", {
+      method: "POST",
+      headers: ownerAuth,
+    }), env);
+    expect(rotRes.status).toBe(200);
+    const rot = (await rotRes.json()) as any;
+    expect(rot.rotated).toBe(true);
+    expect(rot.vapidPublicKey).not.toBe(init1.vapidPublicKey);
+    expect(db._stores.subscriptions.size).toBe(0);
+
+    // Secret-managed VAPID returns 409 on rotate-vapid
+    const secretEnv = makeEnv(db, {
+      VAPID_PUBLIC_KEY: init1.vapidPublicKey,
+      VAPID_PRIVATE_KEY: "dummy-secret-scalar",
+    });
+    const conflictRes = await worker.fetch(new Request("https://relay.example/api/v1/admin/rotate-vapid", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${secretEnv.OWNER_TOKEN}` },
+    }), secretEnv);
+    expect(conflictRes.status).toBe(409);
+
+    // Concurrent initialization on a fresh DB picks exactly ONE winning keypair
+    const raceDb = createMockD1();
+    const raceEnv = makeEnv(raceDb);
+    const raceAuth = { Authorization: `Bearer ${raceEnv.OWNER_TOKEN}` };
+    const [r1, r2] = await Promise.all([
+      worker.fetch(new Request("https://relay.example/api/v1/admin/initialize", { method: "POST", headers: raceAuth }), raceEnv),
+      worker.fetch(new Request("https://relay.example/api/v1/admin/initialize", { method: "POST", headers: raceAuth }), raceEnv),
+    ]);
+    const body1 = (await r1.json()) as any;
+    const body2 = (await r2.json()) as any;
+    expect([r1.status, r2.status].sort()).toEqual([200, 201]);
+    expect([body1.created, body2.created].sort()).toEqual([false, true]);
+    expect(body1.vapidPublicKey).toBe(body2.vapidPublicKey);
   });
 });

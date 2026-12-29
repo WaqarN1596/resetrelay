@@ -401,7 +401,7 @@ struct SettingsView: View {
                         }
                         .font(.caption2)
 
-                        Text("Privacy: An unlisted topic on ntfy.sh is not equivalent to an authenticated private topic. Bearer tokens are stored in Keychain and never included in QR codes. Live personal alerts require your Mac awake and online; pre-scheduled expiry reminders can arrive while asleep. Always-on public alerts via a user-hosted Cloudflare relay are planned for V0.6-B/C.")
+                        Text("Privacy: An unlisted topic on ntfy.sh is not equivalent to an authenticated private topic. Bearer tokens are stored in Keychain and never included in QR codes. Live personal alerts require your Mac awake and online; pre-scheduled expiry reminders can arrive while asleep. Always-on public alerts are available via Self-Hosted Relay & Mobile below.")
                             .font(.caption2)
                             .foregroundColor(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
@@ -415,7 +415,143 @@ struct SettingsView: View {
 
                 Divider()
 
-                // 6. Advanced / Data Providers
+                // 6. Self-Hosted Relay & Mobile (Optional, user-owned Cloudflare Worker)
+                groupSection("Self-Hosted Relay & Mobile") {
+                    Text("Host your own Cloudflare Worker + Mobile PWA for always-on public alerts even when your Mac is off. No ResetRelay server or account is used.")
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    HStack(spacing: 8) {
+                        Link(destination: RelayClient.deployToCloudflareURL) {
+                            Label("Deploy to Cloudflare", systemImage: "cloud.fill")
+                        }
+                        .controlSize(.small)
+                        Link("Guide ↗", destination: URL(string: "https://github.com/WaqarN1596/resetrelay/blob/main/relay/README.md")!)
+                            .font(.caption2)
+                    }
+
+                    TextField("Relay URL (https://your-relay.workers.dev)", text: binding(\.relayURL))
+                        .textFieldStyle(.roundedBorder)
+                        .font(.caption)
+
+                    SecureField("Owner token (stored in Keychain)", text: $controller.relayOwnerToken)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.caption)
+
+                    DisclosureGroup("Local dev option") {
+                        Toggle("Allow HTTP for localhost only", isOn: binding(\.allowInsecureLocalRelay))
+                            .font(.caption2)
+                    }
+                    .font(.caption2)
+
+                    HStack(spacing: 8) {
+                        Button(controller.relayIsWorking ? "Working…" : (controller.relayConnected ? "Re-verify" : "Connect Relay")) {
+                            controller.connectRelay()
+                        }
+                        .controlSize(.small)
+                        .disabled(controller.relayIsWorking)
+
+                        if controller.preferences.relayEnabled || !controller.relayOwnerToken.isEmpty {
+                            Button("Disconnect") {
+                                controller.disconnectRelay()
+                            }
+                            .controlSize(.small)
+                            .foregroundColor(.red)
+                        }
+                    }
+
+                    if let msg = controller.relayStatusMessage {
+                        Text(msg)
+                            .font(.caption2)
+                            .foregroundColor(controller.relayConnected ? .green : .secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+
+                    if controller.preferences.relayEnabled {
+                        Toggle("Use relay cache (direct fallback if stale)", isOn: binding(\.relayUseCachedSnapshots))
+                            .font(.caption)
+                        Toggle("Relay handles public ntfy alerts", isOn: binding(\.relayHandlesPublicNtfy))
+                            .font(.caption)
+
+                        HStack(spacing: 8) {
+                            Button("Connect Phone") {
+                                controller.createPhonePairingCode(label: "Phone")
+                            }
+                            .controlSize(.small)
+                            .disabled(controller.relayIsWorking)
+
+                            Button("Refresh Devices") {
+                                controller.refreshRelayDevices()
+                            }
+                            .controlSize(.small)
+                        }
+
+                        if let pairing = controller.relayPairingResult,
+                           let qr = QRCodeGenerator.image(for: pairing.pairingURL.absoluteString, dimension: 120) {
+                            VStack(alignment: .leading, spacing: 6) {
+                                HStack(alignment: .top, spacing: 10) {
+                                    Image(nsImage: qr)
+                                        .interpolation(.none)
+                                        .resizable()
+                                        .frame(width: 96, height: 96)
+                                        .background(Color.white)
+                                        .cornerRadius(6)
+                                        .accessibilityLabel("Phone pairing QR code")
+
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text("Single-use code (10 min)")
+                                            .font(.caption2.weight(.semibold))
+                                        Text("Never contains your owner token. On iOS, install to Home Screen before redeeming.")
+                                            .font(.caption2)
+                                            .foregroundColor(.secondary)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                        HStack(spacing: 6) {
+                                            Button("Copy Code") {
+                                                NSPasteboard.general.clearContents()
+                                                NSPasteboard.general.setString(pairing.pairingToken, forType: .string)
+                                            }
+                                            .controlSize(.mini)
+                                            Button("Hide") {
+                                                controller.clearPairingCode()
+                                            }
+                                            .controlSize(.mini)
+                                        }
+                                    }
+                                }
+                            }
+                            .padding(6)
+                            .background(Color.secondary.opacity(0.08))
+                            .cornerRadius(6)
+                        }
+
+                        let activeDevices = controller.relayDevices.filter(\.isActive)
+                        if !activeDevices.isEmpty {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text("Connected devices (\(activeDevices.count))")
+                                    .font(.caption2.weight(.medium))
+                                    .foregroundColor(.secondary)
+                                ForEach(activeDevices) { dev in
+                                    HStack {
+                                        Text(dev.label)
+                                            .font(.caption2)
+                                        Spacer()
+                                        Button("Revoke") {
+                                            controller.revokeRelayDevice(dev.deviceId)
+                                        }
+                                        .font(.caption2)
+                                        .buttonStyle(.link)
+                                        .foregroundColor(.red)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Divider()
+
+                // 7. Advanced / Data Providers
                 groupSection("Advanced / Data Providers") {
                     ForEach(ProviderID.allCases) { pid in
                         let status = controller.snapshot.sourceStatuses.first(where: { $0.provider == pid })
