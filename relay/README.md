@@ -41,14 +41,54 @@ npm run typecheck
 npm test
 ```
 
-## Preliminary Deployment Steps (Manual — V0.6-D automates via Deploy to Cloudflare)
+## Controlled Cloudflare Deployment (Free Tier — Manual Setup)
 
-1. `npx wrangler d1 create resetrelay-db` and paste the returned `database_id` into `wrangler.jsonc`.
-2. `npx wrangler d1 migrations apply DB --remote`
-3. Provision secrets (never commit them):
-   - `npx wrangler secret put OWNER_TOKEN` (32+ random bytes)
-   - `npx wrangler secret put VAPID_PUBLIC_KEY`
-   - `npx wrangler secret put VAPID_PRIVATE_KEY`
-   - `npx wrangler secret put VAPID_SUBJECT` (e.g., `mailto:you@example.com`)
-4. Optional `ntfy` public alerts: `NTFY_SERVER_URL`, `NTFY_TOPIC`, `NTFY_BEARER_TOKEN`.
-5. `npx wrangler deploy`
+Use these steps to run a real personal deployment under your own Cloudflare account (zero paid resources required; V0.6-D will automate this with **Deploy to Cloudflare**):
+
+1. **Authenticate Wrangler** (free Cloudflare account):
+   ```bash
+   cd relay
+   npm install
+   npx wrangler login
+   ```
+2. **Create your D1 database**:
+   ```bash
+   npx wrangler d1 create resetrelay-db
+   ```
+   Copy the returned `database_id` into `relay/wrangler.jsonc` *(do not commit your personal `database_id` to a public fork)*.
+3. **Apply schema migrations**:
+   ```bash
+   npx wrangler d1 migrations apply DB --remote
+   ```
+4. **Generate VAPID ES256 keys** (for Web Push; run locally, never commit the private key):
+   ```bash
+   node -e "
+     const c = require('crypto').webcrypto;
+     (async () => {
+       const kp = await c.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign','verify']);
+       const pub = Buffer.from(await c.subtle.exportKey('raw', kp.publicKey)).toString('base64url');
+       const jwk = await c.subtle.exportKey('jwk', kp.privateKey);
+       console.log('VAPID_PUBLIC_KEY=' + pub);
+       console.log('VAPID_PRIVATE_KEY=' + jwk.d);
+     })();
+   "
+   ```
+5. **Provision Worker secrets**:
+   ```bash
+   openssl rand -base64 32 | npx wrangler secret put OWNER_TOKEN
+   npx wrangler secret put VAPID_PUBLIC_KEY
+   npx wrangler secret put VAPID_PRIVATE_KEY
+   echo "mailto:you@example.com" | npx wrangler secret put VAPID_SUBJECT
+   ```
+   *(Optional public `ntfy` fallback: set `NTFY_SERVER_URL`, `NTFY_TOPIC`, and optionally `NTFY_BEARER_TOKEN` via `wrangler secret put`.)*
+6. **Deploy**:
+   ```bash
+   npx wrangler deploy
+   ```
+7. **Verify**:
+   - Check `GET https://<your-worker>.workers.dev/api/v1/health` (wait ~1 min for the first Cron run to establish baseline).
+   - Check `GET https://<your-worker>.workers.dev/api/v1/snapshot` and confirm `ETag` returns `304` on `If-None-Match`.
+   - Monitor real invocation CPU time in Cloudflare Dashboard → Workers & Pages → `resetrelay-relay` → Metrics (verify VAPID ES256 + RFC 8291 stays within the 10 ms free-tier CPU limit).
+   - Real iPhone/Android Web Push delivery requires the V0.6-C Mobile PWA (or a manual browser subscription POST to `/api/v1/subscriptions` followed by `POST /api/v1/test-notification`).
+
+> **Local migration testing:** `npx wrangler d1 migrations apply DB --local` validates `migrations/0001_init.sql` against real local SQLite/Miniflare without touching Cloudflare.

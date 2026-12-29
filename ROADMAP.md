@@ -31,5 +31,5 @@ ResetRelay is a **free, open-source, local-first** utility. Maintainers do **not
 - **V0.6-D** — One-click Deploy to Cloudflare, secure pairing, and Mac integration. *(Planned)*
 - **V0.7** — First-launch onboarding and unified settings. *(Planned)*
 - **V0.8** — Product polish and quality-of-life improvements. *(Planned)*
-- **V0.9** — Security, performance, compatibility, and release validation. *(Planned)*
+- **V0.9** — Security, performance, compatibility, comprehensive sleep/wake matrix, and release validation. *(Planned)*
 - **V1.0** — Public open-source GitHub release. *(Planned)*

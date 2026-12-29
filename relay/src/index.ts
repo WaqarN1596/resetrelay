@@ -28,6 +28,7 @@ import { sendWebPush, type VapidConfig } from "./notifications/webpush";
 import { fetchCodexReset, fetchCodexResets, fetchGptResets, fetchTiboSay, HttpStatusError } from "./providers";
 import {
   extractBearerToken,
+  fnv1aHex,
   isAllowedPushEndpoint,
   randomToken,
   sanitizeText,
@@ -87,7 +88,7 @@ async function readJsonBody(request: Request): Promise<Record<string, any> | nul
   const len = Number(request.headers.get("content-length") ?? "0");
   if (len > MAX_BODY_BYTES) return null;
   const text = await request.text();
-  if (text.length > MAX_BODY_BYTES) return null;
+  if (new TextEncoder().encode(text).byteLength > MAX_BODY_BYTES) return null;
   try {
     return JSON.parse(text) as Record<string, any>;
   } catch {
@@ -216,35 +217,57 @@ export async function runScheduledPoll(env: Env, nowDate = new Date()): Promise<
   if (alreadySent) return { polled: due, notified: false };
 
   const vapid = getVapidConfig(env);
+  let deliveredCount = 0;
+  let attemptedCount = 0;
+
   if (vapid) {
     const subs = await listSubscriptions(env.DB);
     for (const sub of subs) {
       if (!sub.categories.includes(notif.category)) continue;
-      const res = await sendWebPush(
-        sub,
-        { title: notif.title, body: notif.body, url: notif.url, category: notif.category },
-        vapid
-      );
-      if (res.expired) {
-        await removeSubscriptionById(env.DB, sub.id);
+      attemptedCount += 1;
+      try {
+        const res = await sendWebPush(
+          sub,
+          { title: notif.title, body: notif.body, url: notif.url, category: notif.category },
+          vapid
+        );
+        if (res.ok) deliveredCount += 1;
+        if (res.expired) {
+          await removeSubscriptionById(env.DB, sub.id);
+        }
+      } catch {
+        // Isolate per-subscription failure so other devices / ntfy still receive the alert.
       }
     }
   }
 
   if (prefs.ntfyEnabled && env.NTFY_SERVER_URL && env.NTFY_TOPIC) {
-    await sendRelayNtfy({
-      serverUrl: env.NTFY_SERVER_URL,
-      topic: env.NTFY_TOPIC,
-      bearerToken: env.NTFY_BEARER_TOKEN,
-      title: notif.title,
-      body: notif.body,
-      clickUrl: notif.url,
-      userAgent: env.USER_AGENT,
-    });
+    attemptedCount += 1;
+    try {
+      const res = await sendRelayNtfy({
+        serverUrl: env.NTFY_SERVER_URL,
+        topic: env.NTFY_TOPIC,
+        bearerToken: env.NTFY_BEARER_TOKEN,
+        title: notif.title,
+        body: notif.body,
+        clickUrl: notif.url,
+        userAgent: env.USER_AGENT,
+      });
+      if (res.ok) deliveredCount += 1;
+    } catch {
+      // Preserve retry eligibility if no delivery channel succeeded.
+    }
   }
 
-  await recordDelivery(env.DB, notif.dedupKey, notif.category, "fanout", "sent", nowIso);
-  return { polled: due, notified: true };
+  // Only record dedupKey if at least one channel succeeded (or no channels are configured/subscribed).
+  if (attemptedCount === 0) {
+    return { polled: due, notified: false };
+  }
+  if (deliveredCount > 0) {
+    await recordDelivery(env.DB, notif.dedupKey, notif.category, "fanout", "sent", nowIso);
+    return { polled: due, notified: true };
+  }
+  return { polled: due, notified: false };
 }
 
 export default {
@@ -255,11 +278,25 @@ export default {
 
     // --- Public read-only API ---
     if (request.method === "GET" && path === "/api/v1/health") {
-      const snap = await getSnapshot(env.DB);
+      const [snap, baseline, sources] = await Promise.all([
+        getSnapshot(env.DB),
+        getMeta(env.DB, "baseline_complete"),
+        getProviderStates(env.DB),
+      ]);
+      const nowMs = Date.now();
       return jsonResponse({
-        status: snap?.stale ? "stale" : "ok",
+        status: !snap ? "initializing" : snap.stale ? "stale" : "ok",
         relayVersion: env.RELAY_VERSION,
+        baselineComplete: baseline === "true",
         lastGeneratedAt: snap?.generatedAt ?? null,
+        sources: sources.map((s) => ({
+          provider: s.provider,
+          lastSuccessAt: s.lastSuccessAt,
+          schemaValid: s.schemaValid,
+          providerReportedStale: s.providerReportedStale,
+          consecutiveFailures: s.consecutiveFailures,
+          fresh: Boolean(s.lastSuccessAt && nowMs - Date.parse(s.lastSuccessAt) <= 20 * 60_000 && s.schemaValid && !s.providerReportedStale),
+        })),
         attribution: "Data: codex-reset.com",
       });
     }
@@ -279,7 +316,27 @@ export default {
     if (request.method === "GET" && path === "/api/v1/snapshot") {
       const snap = await getSnapshot(env.DB);
       if (!snap) return jsonResponse({ error: "No snapshot collected yet" }, 503);
-      return jsonResponse(snap);
+      const serialized = JSON.stringify(snap);
+      const etag = `W/"${fnv1aHex(serialized)}"`;
+      if (request.headers.get("if-none-match") === etag) {
+        return new Response(null, {
+          status: 304,
+          headers: {
+            ETag: etag,
+            "Cache-Control": "public, max-age=30",
+            "X-Content-Type-Options": "nosniff",
+          },
+        });
+      }
+      return new Response(serialized, {
+        status: 200,
+        headers: {
+          "Content-Type": "application/json; charset=utf-8",
+          "Cache-Control": "public, max-age=30",
+          ETag: etag,
+          "X-Content-Type-Options": "nosniff",
+        },
+      });
     }
 
     if (request.method === "GET" && path === "/api/v1/events") {

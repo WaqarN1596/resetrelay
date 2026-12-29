@@ -117,14 +117,19 @@ export async function upsertEvents(db: D1Database, events: ResetEvent[]): Promis
         `INSERT INTO events (
           canonical_id, original_post_id, source_url, provider, corroborating_providers,
           event_timestamp, classification, reset_type, announcement_status, summary,
-          author, expected_deadline, banked_expiration, disagreement, fetched_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          author, expected_deadline, timing_precision, scheduled_time,
+          expected_date_label, expected_window_label, banked_expiration, disagreement, fetched_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(canonical_id) DO UPDATE SET
           corroborating_providers = excluded.corroborating_providers,
           classification = excluded.classification,
           announcement_status = excluded.announcement_status,
           summary = excluded.summary,
           expected_deadline = COALESCE(excluded.expected_deadline, events.expected_deadline),
+          timing_precision = COALESCE(excluded.timing_precision, events.timing_precision),
+          scheduled_time = COALESCE(excluded.scheduled_time, events.scheduled_time),
+          expected_date_label = COALESCE(excluded.expected_date_label, events.expected_date_label),
+          expected_window_label = COALESCE(excluded.expected_window_label, events.expected_window_label),
           disagreement = excluded.disagreement,
           fetched_at = excluded.fetched_at`
       )
@@ -132,7 +137,9 @@ export async function upsertEvents(db: D1Database, events: ResetEvent[]): Promis
         ev.canonicalId, ev.originalPostId, ev.sourceUrl, ev.provider,
         JSON.stringify(ev.corroboratingProviders), ev.eventTimestamp, ev.classification,
         ev.resetType, ev.announcementStatus, ev.summary, ev.author,
-        ev.expectedDeadline, ev.bankedExpiration, ev.disagreement, ev.fetchedAt
+        ev.expectedDeadline, ev.timingPrecision ?? null, ev.scheduledTime ?? null,
+        ev.expectedDateLabel ?? null, ev.expectedWindowLabel ?? null,
+        ev.bankedExpiration, ev.disagreement, ev.fetchedAt
       )
   );
   await db.batch(stmts);
@@ -164,6 +171,10 @@ export async function listEvents(db: D1Database, limit = 30, offset = 0): Promis
     summary: r.summary,
     author: r.author ?? null,
     expectedDeadline: r.expected_deadline ?? null,
+    timingPrecision: r.timing_precision ?? null,
+    scheduledTime: r.scheduled_time ?? null,
+    expectedDateLabel: r.expected_date_label ?? null,
+    expectedWindowLabel: r.expected_window_label ?? null,
     bankedExpiration: r.banked_expiration ?? null,
     disagreement: r.disagreement ?? null,
   }));

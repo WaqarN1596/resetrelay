@@ -86,9 +86,18 @@ function createMockD1() {
         return { meta: { changes: 1 } };
       }
       if (sql.startsWith("INSERT INTO events")) {
-        const [canonical_id, original_post_id, source_url, provider, corroborating_providers, event_timestamp, classification, reset_type, announcement_status, summary, author, expected_deadline, banked_expiration, disagreement, fetched_at] = args;
+        const [canonical_id, original_post_id, source_url, provider, corroborating_providers, event_timestamp, classification, reset_type, announcement_status, summary, author, expected_deadline, timing_precision, scheduled_time, expected_date_label, expected_window_label, banked_expiration, disagreement, fetched_at] = args;
         const prev = events.get(canonical_id);
-        events.set(canonical_id, { canonical_id, original_post_id, source_url, provider, corroborating_providers, event_timestamp, classification, reset_type, announcement_status, summary, author, expected_deadline: expected_deadline ?? prev?.expected_deadline ?? null, banked_expiration, disagreement, fetched_at });
+        events.set(canonical_id, {
+          canonical_id, original_post_id, source_url, provider, corroborating_providers,
+          event_timestamp, classification, reset_type, announcement_status, summary, author,
+          expected_deadline: expected_deadline ?? prev?.expected_deadline ?? null,
+          timing_precision: timing_precision ?? prev?.timing_precision ?? null,
+          scheduled_time: scheduled_time ?? prev?.scheduled_time ?? null,
+          expected_date_label: expected_date_label ?? prev?.expected_date_label ?? null,
+          expected_window_label: expected_window_label ?? prev?.expected_window_label ?? null,
+          banked_expiration, disagreement, fetched_at,
+        });
         return { meta: { changes: 1 } };
       }
       if (sql.startsWith("DELETE FROM events WHERE canonical_id NOT IN")) {
@@ -619,5 +628,104 @@ describe("pairing, auth, subscriptions, and baseline poll suppression", () => {
     expect(snap.state).toBe("announced");
     expect(snap.primaryForecast?.probability24h).toBeCloseTo(0.44);
     expect(snap.primaryForecast?.probability48h).toBeCloseTo(0.69);
+    const notif = notificationForState(snap, DEFAULT_PREFERENCES);
+    expect(notif?.body).toContain("Expected Dec 29 · Exact time unknown");
+  });
+
+  it("supports snapshot ETag 304 caching, detailed health freshness, and timing-field persistence", async () => {
+    const db = createMockD1();
+    const env = makeEnv(db);
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("codex-reset.com/api/forecast")) {
+        return new Response(JSON.stringify({
+          mode: "announced",
+          updated_at: "2026-12-29T04:24:49Z",
+          probabilities: { rounded_24h: 11, rounded_48h: 21 },
+          reset_outlook: { scope: "global_or_new_banked", updated_at: "2026-12-29T04:24:49Z", confidence: "medium", probabilities: { rounded_24h: 44, rounded_48h: 69 } },
+          official_signal: {
+            tweet_id: "2137714741552595054",
+            summary: "We will reset again tomorrow",
+            at: "2026-12-29T00:58:05Z",
+            url: "https://x.com/thsottiaux/status/2137714741552595054",
+            signal_type: "dated_commitment",
+            window: { label: "end of Tuesday", end_at: "2026-12-30T07:59:59Z", time_zone: "America/Los_Angeles", target_at: "2026-12-30T07:59:59Z" },
+          },
+        }), { status: 200 });
+      }
+      if (url.includes("tibosay.com")) return new Response(JSON.stringify({ data: {} }), { status: 200 });
+      if (url.includes("codex-resets.com")) return new Response(JSON.stringify({ data: {} }), { status: 200 });
+      if (url.includes("gpt-resets.com")) return new Response("<rss><channel></channel></rss>", { status: 200 });
+      return new Response("not found", { status: 404 });
+    }));
+
+    const freshNow = new Date();
+    await runScheduledPoll(env, freshNow);
+    const healthRes = await worker.fetch(new Request("https://relay.example/api/v1/health"), env);
+    expect(healthRes.status).toBe(200);
+    const health = (await healthRes.json()) as any;
+    expect(health.baselineComplete).toBe(true);
+    expect(Array.isArray(health.sources)).toBe(true);
+    expect(health.sources.some((s: any) => s.provider === "codex-reset.com" && s.fresh)).toBe(true);
+
+    const snap1 = await worker.fetch(new Request("https://relay.example/api/v1/snapshot"), env);
+    expect(snap1.status).toBe(200);
+    const etag = snap1.headers.get("etag");
+    expect(etag).toBeTruthy();
+    const body = (await snap1.json()) as any;
+    expect(body.activeEvent?.timingPrecision).toBe("dateOnly");
+    expect(body.activeEvent?.expectedDateLabel).toBe("Dec 29");
+
+    const snap304 = await worker.fetch(new Request("https://relay.example/api/v1/snapshot", { headers: { "If-None-Match": etag! } }), env);
+    expect(snap304.status).toBe(304);
+  });
+
+  it("preserves retry eligibility when all notification channels fail and isolates per-channel failures", async () => {
+    const db = createMockD1();
+    const env = makeEnv(db, { NTFY_SERVER_URL: "https://ntfy.sh", NTFY_TOPIC: "test-topic" });
+    await worker.fetch(new Request("https://relay.example/api/v1/preferences", {
+      method: "PUT",
+      headers: { Authorization: `Bearer ${env.OWNER_TOKEN}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ ntfyEnabled: true }),
+    }), env);
+
+    let alertId = "2137000000000000010";
+    let alertTime = "2026-12-28T15:30:00Z";
+    let ntfyStatus = 503;
+
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.startsWith("https://ntfy.sh/")) {
+        return new Response(ntfyStatus === 200 ? "ok" : "err", { status: ntfyStatus });
+      }
+      if (url.includes("codex-reset.com/api/forecast")) {
+        return new Response(JSON.stringify({
+          updated_at: alertTime,
+          confidence: "low",
+          probabilities: { rounded_24h: 11, rounded_48h: 20 },
+          latest_alert: { id: alertId, state: "confirmed", kind: "regular", observed_at: alertTime, observation_message: "Reset confirmed" },
+        }), { status: 200 });
+      }
+      if (url.includes("tibosay.com")) return new Response(JSON.stringify({ data: {} }), { status: 200 });
+      if (url.includes("codex-resets.com")) return new Response(JSON.stringify({ data: {} }), { status: 200 });
+      if (url.includes("gpt-resets.com")) return new Response("<rss><channel></channel></rss>", { status: 200 });
+      return new Response("not found", { status: 404 });
+    }));
+
+    // Baseline
+    await runScheduledPoll(env, new Date("2026-12-28T16:00:00Z"));
+
+    // New event arrives while ntfy returns 503 -> must NOT burn dedupKey
+    alertId = "2137000000000000011";
+    alertTime = "2026-12-28T16:01:00Z";
+    const failRun = await runScheduledPoll(env, new Date("2026-12-28T16:02:00Z"));
+    expect(failRun.notified).toBe(false);
+    expect(db._stores.deliveries.size).toBe(0);
+
+    // Next poll after recovery succeeds and records dedupKey once
+    ntfyStatus = 200;
+    const retryRun = await runScheduledPoll(env, new Date("2026-12-28T16:04:00Z"));
+    expect(retryRun.notified).toBe(true);
+    expect(db._stores.deliveries.size).toBe(1);
   });
 });

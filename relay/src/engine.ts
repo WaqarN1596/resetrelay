@@ -58,10 +58,21 @@ export function deduplicateEvents(input: ResetEvent[]): { events: ResetEvent[]; 
     const base = { ...group[0] };
     const providers = new Set<ProviderID>();
     const classes = new Set<EventClassification>();
+    const precisionRank = (p?: string | null): number =>
+      p === "exactTime" ? 3 : p === "approximateWindow" ? 2 : p === "dateOnly" ? 1 : 0;
+
     for (const item of group) {
       for (const p of item.corroboratingProviders) providers.add(p);
       classes.add(item.classification);
       if (!base.expectedDeadline && item.expectedDeadline) base.expectedDeadline = item.expectedDeadline;
+      if (precisionRank(item.timingPrecision) > precisionRank(base.timingPrecision)) {
+        base.timingPrecision = item.timingPrecision;
+        base.scheduledTime = item.scheduledTime ?? null;
+        base.expectedDateLabel = item.expectedDateLabel ?? null;
+        base.expectedWindowLabel = item.expectedWindowLabel ?? null;
+      } else if (!base.expectedDateLabel && item.expectedDateLabel) {
+        base.expectedDateLabel = item.expectedDateLabel;
+      }
       if (!base.sourceUrl && item.sourceUrl) base.sourceUrl = item.sourceUrl;
     }
     base.corroboratingProviders = [...providers];
@@ -195,16 +206,28 @@ export function notificationForState(snapshot: RelaySnapshot, prefs: RelayPrefer
   const titles: Record<NotificationCategory, string> = {
     highLikelihood: "High Reset Likelihood",
     officialHint: "Reset Hint",
-    officialAnnouncement: "Reset Announced",
+    officialAnnouncement: ev.timingPrecision === "exactTime" ? "Reset Scheduled" : "Reset Announced",
     rollingOut: "Reset Rolling Out",
     confirmed: "Reset Reported",
     bankedReset: "Banked Reset",
   };
+  let bodyPrefix = "";
+  if (category === "officialAnnouncement") {
+    if (ev.timingPrecision === "dateOnly") {
+      bodyPrefix = ev.expectedDateLabel ? `Expected ${ev.expectedDateLabel} · Exact time unknown — ` : "Exact time unknown — ";
+    } else if (ev.timingPrecision === "approximateWindow" && ev.expectedWindowLabel) {
+      bodyPrefix = ev.expectedDateLabel
+        ? `Expected ${ev.expectedDateLabel}, ${ev.expectedWindowLabel} (approx.) — `
+        : `Expected ${ev.expectedWindowLabel} — `;
+    } else if (ev.timingPrecision === "exactTime" && ev.scheduledTime) {
+      bodyPrefix = `Scheduled for ${ev.scheduledTime} — `;
+    }
+  }
   return {
     category,
     dedupKey: `${snapshot.state}:${ev.canonicalId}`,
     title: `ResetRelay — ${titles[category]}`,
-    body: `${ev.summary} (Data: codex-reset.com)`,
+    body: `${bodyPrefix}${ev.summary} (Data: codex-reset.com)`,
     url: ev.sourceUrl ?? "https://codex-reset.com/",
   };
 }

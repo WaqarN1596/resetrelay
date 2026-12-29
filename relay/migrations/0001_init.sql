@@ -36,6 +36,10 @@ CREATE TABLE IF NOT EXISTS events (
   summary TEXT NOT NULL,
   author TEXT,
   expected_deadline TEXT,
+  timing_precision TEXT,
+  scheduled_time TEXT,
+  expected_date_label TEXT,
+  expected_window_label TEXT,
   banked_expiration TEXT,
   disagreement TEXT,
   fetched_at TEXT NOT NULL
