@@ -2,6 +2,18 @@
 
 All notable changes to ResetRelay will be documented in this file.
 
+## [0.7.0-b] — 2026-12-29
+
+### Added
+- Dedicated native SwiftUI first-launch **Onboarding Window** (`OnboardingWindowController`, `OnboardingView`, `580×520`, macOS 13+ light/dark aware, accessible, keyboard shortcuts, releases window memory on close) covering Welcome, Connect Codex, Mac Notifications, Personal Phone (`ntfy`), Always-On Public Alerts (Cloudflare relay), CSPRNG **Owner Token Setup**, Connect & Pair Phone, and Summary/Finish (with Launch at login).
+- `RelayOwnerTokenGenerator` (`SecRandomCopyBytes` -> 43-char URL-safe base64url token) and isolated `RelayCredentialState` (`relayPendingOwnerToken` Keychain slot separate from active `relayOwnerToken`, promoted only after verified connect so generating/regenerating a pending token never overwrites an existing connected relay's credentials).
+- Non-disruptive upgrade gating: `UserPreferences.hasCompletedOnboarding` defaults to `false` on fresh installs and decodes absent keys as `true` so existing users are never forced into onboarding; onboarding step progress persists across browser switches/restarts and can be reopened anytime without losing existing data or credentials.
+- Dedicated native macOS **Settings Window** (`SettingsWindowController`, `660×500`, sidebar layout) with **General**, **Notifications**, **Codex**, **Relay & Mobile** (with **Guided Relay Setup…** reusing the onboarding window), **Sources**, and **About**; menu bar popover stays focused on monitoring, account info, and History.
+- Synchronized version metadata to **`0.7.0` (Build `7002`)** across `Info.plist`, `project.pbxproj`, `About`, `URLSessionHTTPClient`, and `RelayClient` User-Agents (removed legacy `0.1.0` / `1.0.0` strings).
+- Automatic subscription plan inference from connected Codex account (`SubscriptionPlan.infer(fromAccountPlanType:)`) while preserving manual overrides (`subscriptionPlanManuallySet`).
+- Opt-in isolated test profile support (`RESETRELAY_TEST_PROFILE`) isolating `UserDefaults`, `SnapshotStore`, and `KeychainStore` and hard-blocking automatic banked-reset redemption during end-to-end validation.
+- Practical real-world verification checklist in `docs/V0.7-C_CHECKLIST.md`.
+
 ## [0.7.0-a] — 2026-12-29
 
 ### Added

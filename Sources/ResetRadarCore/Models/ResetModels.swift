@@ -170,6 +170,20 @@ public enum SubscriptionPlan: String, Codable, CaseIterable, Identifiable, Senda
         }
     }
 
+    /// Maps an account `planType` reported by `codex app-server` to a matching filter plan.
+    /// Returns nil for unrecognized values so existing semantics are never guessed.
+    public static func infer(fromAccountPlanType raw: String?) -> SubscriptionPlan? {
+        guard let normalized = raw?.lowercased().trimmingCharacters(in: .whitespacesAndNewlines), !normalized.isEmpty else {
+            return nil
+        }
+        if normalized.contains("enterprise") { return .enterprise }
+        if normalized.contains("team") { return .team }
+        if normalized.contains("pro") { return .pro }
+        if normalized.contains("plus") { return .plus }
+        if normalized.contains("work") { return .work }
+        return nil
+    }
+
     public func matches(eventPlans: [String]) -> Bool {
         if self == .any || eventPlans.isEmpty { return true }
         let normalized = Set(eventPlans.map { $0.lowercased().trimmingCharacters(in: .whitespacesAndNewlines) })
@@ -787,6 +801,8 @@ public struct UserPreferences: Codable, Equatable, Sendable {
     public var confirmedHighlightMinutes: Int = 120                 // 2 hours
     public var enabledProviders: Set<ProviderID> = Set(ProviderID.allCases)
     public var selectedPlan: SubscriptionPlan = .any
+    /// Tracks whether the user explicitly overrode the subscription plan filter.
+    public var subscriptionPlanManuallySet: Bool = false
     public var phoneNotificationsEnabled: Bool = false
     public var ntfyServerURL: String = "https://ntfy.sh"
     public var ntfyTopic: String = ""
@@ -813,6 +829,11 @@ public struct UserPreferences: Codable, Equatable, Sendable {
     public var relayUseCachedSnapshots: Bool = true
     public var relayHandlesPublicNtfy: Bool = false
     public var allowInsecureLocalRelay: Bool = false
+    /// Defaults to `false` for brand-new installs. Decodes absent keys as `true` so
+    /// existing users upgrading from earlier versions are never forced into onboarding.
+    public var hasCompletedOnboarding: Bool = false
+    /// Persists the active onboarding step so progress survives browser switches.
+    public var onboardingCurrentStep: String = ""
 
     public init() {}
 
@@ -830,6 +851,7 @@ public struct UserPreferences: Codable, Equatable, Sendable {
         confirmedHighlightMinutes = try c.decodeIfPresent(Int.self, forKey: .confirmedHighlightMinutes) ?? 120
         enabledProviders = try c.decodeIfPresent(Set<ProviderID>.self, forKey: .enabledProviders) ?? Set(ProviderID.allCases)
         selectedPlan = try c.decodeIfPresent(SubscriptionPlan.self, forKey: .selectedPlan) ?? .any
+        subscriptionPlanManuallySet = try c.decodeIfPresent(Bool.self, forKey: .subscriptionPlanManuallySet) ?? (selectedPlan != .any)
         phoneNotificationsEnabled = try c.decodeIfPresent(Bool.self, forKey: .phoneNotificationsEnabled) ?? false
         ntfyServerURL = try c.decodeIfPresent(String.self, forKey: .ntfyServerURL) ?? "https://ntfy.sh"
         ntfyTopic = try c.decodeIfPresent(String.self, forKey: .ntfyTopic) ?? ""
@@ -856,6 +878,8 @@ public struct UserPreferences: Codable, Equatable, Sendable {
         relayUseCachedSnapshots = try c.decodeIfPresent(Bool.self, forKey: .relayUseCachedSnapshots) ?? true
         relayHandlesPublicNtfy = try c.decodeIfPresent(Bool.self, forKey: .relayHandlesPublicNtfy) ?? false
         allowInsecureLocalRelay = try c.decodeIfPresent(Bool.self, forKey: .allowInsecureLocalRelay) ?? false
+        hasCompletedOnboarding = try c.decodeIfPresent(Bool.self, forKey: .hasCompletedOnboarding) ?? true
+        onboardingCurrentStep = try c.decodeIfPresent(String.self, forKey: .onboardingCurrentStep) ?? ""
     }
 
     public func isProviderEnabled(_ id: ProviderID) -> Bool {

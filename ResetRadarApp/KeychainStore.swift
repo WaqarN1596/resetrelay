@@ -3,7 +3,18 @@ import Security
 
 /// Minimal macOS Keychain helper for storing optional phone-notification tokens securely.
 enum KeychainStore {
-    private static let service = "com.resetradar.app.ntfy"
+    static let activeService: String = {
+        if let raw = ProcessInfo.processInfo.environment["RESETRELAY_TEST_PROFILE"]?
+            .trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
+            let safe = raw.filter { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" }
+            if !safe.isEmpty {
+                return "com.resetradar.app.test.\(safe)"
+            }
+        }
+        return "com.resetradar.app.ntfy"
+    }()
+
+    private static var service: String { activeService }
 
     static func saveToken(_ token: String, account: String = "bearerToken") {
         let trimmed = token.trimmingCharacters(in: .whitespacesAndNewlines)
