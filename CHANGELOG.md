@@ -2,6 +2,14 @@
 
 All notable changes to ResetRelay will be documented in this file.
 
+## [0.7.0-b] — Unreleased (`feature/onboarding-settings`)
+
+### Added
+- Dedicated native SwiftUI first-launch **Onboarding Window** (`OnboardingWindowController`, `OnboardingView`, `580×520`, macOS 13+ light/dark aware, accessible, keyboard shortcuts) covering Welcome, Connect Codex, Mac Notifications, Personal Phone (`ntfy`), Always-On Public Alerts (Cloudflare relay), CSPRNG **Owner Token Generation**, Connect & Pair Phone, and Summary/Finish.
+- `RelayOwnerTokenGenerator` (`SecRandomCopyBytes` -> 43-char URL-safe base64url token stored directly in macOS Keychain) and reusable `OnboardingStep` branching/progress state machine in `ResetRadarCore`.
+- Non-disruptive upgrade gating: `UserPreferences.hasCompletedOnboarding` defaults to `false` on fresh installs and decodes absent keys as `true` so existing users are never forced into onboarding; onboarding step progress persists across browser switches and can be reopened anytime from **Settings → General → Setup Guide…**.
+- Unified **Settings** reorganization into 5 clean tabs inside the compact popover: **General**, **Alerts** (Mac + Monitoring + Personal `ntfy`), **Codex** (usage, banked reminders, opt-in auto-redemption), **Relay** (Deploy link, URL, Keychain Owner Token Generate/Copy, pairing QR + Copy Code, devices), and **Sources** (providers + `#if DEBUG` simulation).
+
 ## [0.7.0-a] — 2026-12-29
 
 ### Added

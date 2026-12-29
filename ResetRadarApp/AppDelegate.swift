@@ -7,6 +7,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem!
     private var popover: NSPopover!
     private let controller = RadarController()
+    private var onboardingWindowController: OnboardingWindowController?
     private var wakeObserver: NSObjectProtocol?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -36,6 +37,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         controller.notifications.onOpenPopoverRequested = { [weak self] in
             self?.showPopover()
         }
+        controller.onOpenOnboardingRequested = { [weak self] in
+            guard let self else { return }
+            self.popover.performClose(nil)
+            if self.onboardingWindowController == nil {
+                self.onboardingWindowController = OnboardingWindowController(controller: self.controller)
+            }
+            self.onboardingWindowController?.show()
+        }
 
         // Wake observer: trigger eligible refresh immediately after Mac wakes from sleep
         wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
@@ -49,6 +58,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         controller.start()
+
+        // Show native onboarding window automatically only for brand-new installs.
+        if controller.shouldAutoShowOnboarding {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+                self?.controller.requestOpenOnboarding()
+            }
+        }
     }
 
     func applicationWillTerminate(_ notification: Notification) {

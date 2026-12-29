@@ -813,6 +813,11 @@ public struct UserPreferences: Codable, Equatable, Sendable {
     public var relayUseCachedSnapshots: Bool = true
     public var relayHandlesPublicNtfy: Bool = false
     public var allowInsecureLocalRelay: Bool = false
+    /// Defaults to `false` for brand-new installs. Decodes absent keys as `true` so
+    /// existing users upgrading from earlier versions are never forced into onboarding.
+    public var hasCompletedOnboarding: Bool = false
+    /// Persists the active onboarding step so progress survives browser switches.
+    public var onboardingCurrentStep: String = ""
 
     public init() {}
 
@@ -856,6 +861,8 @@ public struct UserPreferences: Codable, Equatable, Sendable {
         relayUseCachedSnapshots = try c.decodeIfPresent(Bool.self, forKey: .relayUseCachedSnapshots) ?? true
         relayHandlesPublicNtfy = try c.decodeIfPresent(Bool.self, forKey: .relayHandlesPublicNtfy) ?? false
         allowInsecureLocalRelay = try c.decodeIfPresent(Bool.self, forKey: .allowInsecureLocalRelay) ?? false
+        hasCompletedOnboarding = try c.decodeIfPresent(Bool.self, forKey: .hasCompletedOnboarding) ?? true
+        onboardingCurrentStep = try c.decodeIfPresent(String.self, forKey: .onboardingCurrentStep) ?? ""
     }
 
     public func isProviderEnabled(_ id: ProviderID) -> Bool {

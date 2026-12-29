@@ -20,6 +20,8 @@
 		AA000001000000000000000B /* PhoneNotificationSender.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB000001000000000000000C /* PhoneNotificationSender.swift */; };
 		AA000001000000000000000C /* AppIcon.icns in Resources */ = {isa = PBXBuildFile; fileRef = BB000001000000000000000D /* AppIcon.icns */; };
 		AA000001000000000000000D /* QRCodeGenerator.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB000001000000000000000E /* QRCodeGenerator.swift */; };
+		AA000001000000000000000E /* OnboardingWindowController.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB000001000000000000000F /* OnboardingWindowController.swift */; };
+		AA000001000000000000000F /* OnboardingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000010 /* OnboardingView.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -37,6 +39,8 @@
 		BB000001000000000000000C /* PhoneNotificationSender.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneNotificationSender.swift; sourceTree = "<group>"; };
 		BB000001000000000000000D /* AppIcon.icns */ = {isa = PBXFileReference; lastKnownFileType = image.icns; path = AppIcon.icns; sourceTree = "<group>"; };
 		BB000001000000000000000E /* QRCodeGenerator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QRCodeGenerator.swift; sourceTree = "<group>"; };
+		BB000001000000000000000F /* OnboardingWindowController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingWindowController.swift; sourceTree = "<group>"; };
+		BB0000010000000000000010 /* OnboardingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingView.swift; sourceTree = "<group>"; };
 		CC0000010000000000000001 /* ResetRadar.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = ResetRadar.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
@@ -70,6 +74,7 @@
 				BB000001000000000000000B /* KeychainStore.swift */,
 				BB000001000000000000000C /* PhoneNotificationSender.swift */,
 				BB000001000000000000000E /* QRCodeGenerator.swift */,
+				BB000001000000000000000F /* OnboardingWindowController.swift */,
 				BB000001000000000000000D /* AppIcon.icns */,
 				EE0000010000000000000003 /* Views */,
 				BB0000010000000000000009 /* Info.plist */,
@@ -85,6 +90,7 @@
 				BB0000010000000000000006 /* PopoverView.swift */,
 				BB0000010000000000000007 /* HistoryView.swift */,
 				BB0000010000000000000008 /* SettingsView.swift */,
+				BB0000010000000000000010 /* OnboardingView.swift */,
 			);
 			path = Views;
 			sourceTree = "<group>";
@@ -166,6 +172,8 @@
 				AA000001000000000000000A /* KeychainStore.swift in Sources */,
 				AA000001000000000000000B /* PhoneNotificationSender.swift in Sources */,
 				AA000001000000000000000D /* QRCodeGenerator.swift in Sources */,
+				AA000001000000000000000E /* OnboardingWindowController.swift in Sources */,
+				AA000001000000000000000F /* OnboardingView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

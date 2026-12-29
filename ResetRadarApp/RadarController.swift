@@ -72,6 +72,8 @@ final class RadarController: ObservableObject {
     @Published private(set) var phoneTestStatus: String?
 
     var onStateUpdated: ((ResetSnapshot) -> Void)?
+    var onOpenOnboardingRequested: (() -> Void)?
+    let shouldAutoShowOnboarding: Bool
 
     private let httpClient: HTTPFetching
     private let relayClient: RelayClient
@@ -104,10 +106,16 @@ final class RadarController: ObservableObject {
     private static let historyRefreshInterval: TimeInterval = 30 * 60 // 30 min
 
     init() {
+        let hasSavedPrefs = UserDefaults.standard.data(forKey: Self.prefsKey) != nil
         let loadedPrefs = Self.loadPreferences()
         self.preferences = loadedPrefs
         let loadedState = store.load()
         self.persisted = loadedState
+        self.shouldAutoShowOnboarding = OnboardingStep.shouldAutoShow(
+            hasSavedPreferences: hasSavedPrefs,
+            hasCompletedInitialSync: loadedState.hasCompletedInitialSync,
+            preferences: loadedPrefs
+        )
         self.snapshot = loadedState.snapshot ?? ResetSnapshot(state: .idle)
         self.personalSnapshot = loadedPrefs.personalIntegrationEnabled
             ? (loadedState.personalSnapshot ?? PersonalAccountSnapshot(connectionState: .connecting))
@@ -154,6 +162,7 @@ final class RadarController: ObservableObject {
         previewPrefs.bankedExpiryRemindersEnabled = true
         self.preferences = previewPrefs
         self.persisted = PersistedRadarState()
+        self.shouldAutoShowOnboarding = false
         self.snapshot = snapshotForPreview
         self.personalSnapshot = personalForPreview
         self.personalResetEvents = []
@@ -1265,6 +1274,44 @@ final class RadarController: ObservableObject {
                 self.relayStatusMessage = error.localizedDescription
             }
         }
+    }
+
+    // MARK: - Onboarding Helpers (Reusable by Settings & Onboarding Window)
+
+    func requestOpenOnboarding() {
+        onOpenOnboardingRequested?()
+    }
+
+    func setOnboardingStep(_ step: OnboardingStep) {
+        preferences.onboardingCurrentStep = step.rawValue
+    }
+
+    func completeOnboarding() {
+        preferences.hasCompletedOnboarding = true
+        preferences.onboardingCurrentStep = ""
+    }
+
+    func skipOnboarding() {
+        preferences.hasCompletedOnboarding = true
+        preferences.onboardingCurrentStep = ""
+    }
+
+    @discardableResult
+    func generateRelayOwnerToken() -> String {
+        let generated = RelayOwnerTokenGenerator.generate(byteCount: 32)
+        relayOwnerToken = generated
+        return generated
+    }
+
+    func detectCodexCLIStatus() async -> (found: Bool, version: String?, path: String?) {
+        let customPath = preferences.codexExecutablePath
+        return await Task.detached(priority: .utility) {
+            guard let url = CodexCLIClient.discoverExecutable(customPath: customPath) else {
+                return (false, nil, nil)
+            }
+            let version = CodexCLIClient.detectCLIVersion(executableURL: url)
+            return (true, version, url.path)
+        }.value
     }
 
     private func trimPersistedKeys() {

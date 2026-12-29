@@ -1,0 +1,79 @@
+import XCTest
+@testable import ResetRadarCore
+
+final class OnboardingAndSettingsTests: XCTestCase {
+
+    func testRelayOwnerTokenGeneratorProducesStrongURLSafeUniqueTokens() {
+        let t1 = RelayOwnerTokenGenerator.generate(byteCount: 32)
+        let t2 = RelayOwnerTokenGenerator.generate(byteCount: 32)
+
+        XCTAssertNotEqual(t1, t2)
+        XCTAssertEqual(t1.count, 43) // 32 bytes base64url without '=' padding
+        XCTAssertEqual(t2.count, 43)
+        let allowed = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_")
+        XCTAssertTrue(t1.unicodeScalars.allSatisfy { allowed.contains($0) })
+        XCTAssertFalse(t1.contains("="))
+        XCTAssertFalse(t1.contains("+"))
+        XCTAssertFalse(t1.contains("/"))
+
+        // Enforces minimum safe byte count even if smaller value passed
+        let minToken = RelayOwnerTokenGenerator.generate(byteCount: 4)
+        XCTAssertGreaterThanOrEqual(minToken.count, 32)
+    }
+
+    func testNewUsersSeeOnboardingWhileUpgradingUsersDoNot() throws {
+        // Fresh default UserPreferences -> onboarding NOT yet completed
+        let freshPrefs = UserPreferences()
+        XCTAssertFalse(freshPrefs.hasCompletedOnboarding)
+        XCTAssertTrue(OnboardingStep.shouldAutoShow(
+            hasSavedPreferences: false,
+            hasCompletedInitialSync: false,
+            preferences: freshPrefs
+        ))
+
+        // Upgraded user with existing saved preferences JSON missing onboarding key -> decodes as completed
+        let legacyJSON = #"{"idlePollIntervalSeconds": 180}"#.data(using: .utf8)!
+        let decodedLegacy = try JSONDecoder().decode(UserPreferences.self, from: legacyJSON)
+        XCTAssertTrue(decodedLegacy.hasCompletedOnboarding)
+        XCTAssertFalse(OnboardingStep.shouldAutoShow(
+            hasSavedPreferences: true,
+            hasCompletedInitialSync: false,
+            preferences: decodedLegacy
+        ))
+
+        // Existing user with completed initial sync -> never auto-shows onboarding
+        XCTAssertFalse(OnboardingStep.shouldAutoShow(
+            hasSavedPreferences: false,
+            hasCompletedInitialSync: true,
+            preferences: freshPrefs
+        ))
+
+        // Explicit saved false + no legacy flags -> auto-shows onboarding
+        let explicitFalseJSON = #"{"hasCompletedOnboarding": false, "onboardingCurrentStep": "ownerToken"}"#.data(using: .utf8)!
+        let explicit = try JSONDecoder().decode(UserPreferences.self, from: explicitFalseJSON)
+        XCTAssertFalse(explicit.hasCompletedOnboarding)
+        XCTAssertEqual(OnboardingStep.restore(from: explicit.onboardingCurrentStep), .ownerToken)
+    }
+
+    func testOnboardingFlowBranchingAndProgress() {
+        XCTAssertEqual(OnboardingStep.welcome.nextStep(), .codex)
+        XCTAssertEqual(OnboardingStep.codex.nextStep(), .macNotifications)
+        XCTAssertEqual(OnboardingStep.macNotifications.nextStep(), .phonePersonal)
+        XCTAssertEqual(OnboardingStep.phonePersonal.nextStep(), .relayChoice)
+
+        // Deploy path goes through ownerToken -> relayConnectPair -> done
+        XCTAssertEqual(OnboardingStep.relayChoice.nextStep(fromDeployPath: true), .ownerToken)
+        XCTAssertEqual(OnboardingStep.ownerToken.nextStep(), .relayConnectPair)
+        XCTAssertEqual(OnboardingStep.relayConnectPair.nextStep(), .done)
+        XCTAssertEqual(OnboardingStep.relayConnectPair.previousStep(cameFromDeploy: true), .ownerToken)
+        XCTAssertEqual(OnboardingStep.relayConnectPair.previousStep(cameFromDeploy: false), .relayChoice)
+
+        // Skip relay goes straight to done
+        XCTAssertEqual(OnboardingStep.relayChoice.nextStep(fromDeployPath: false), .done)
+
+        // Progress increases monotonically from welcome to done
+        XCTAssertLessThan(OnboardingStep.welcome.progressFraction, OnboardingStep.done.progressFraction)
+        XCTAssertEqual(OnboardingStep.done.progressFraction, 1.0, accuracy: 0.0001)
+        XCTAssertEqual(OnboardingStep.restore(from: "nonexistent"), .welcome)
+    }
+}

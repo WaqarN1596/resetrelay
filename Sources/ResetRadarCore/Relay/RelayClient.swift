@@ -1,4 +1,5 @@
 import Foundation
+import Security
 
 // MARK: - Relay Validation & Constants
 
@@ -222,6 +223,117 @@ public enum RelayAlertPolicy {
     ) -> Bool {
         guard relayEnabled, relayHandlesPublicNtfy, relayReachable else { return false }
         return relayNtfyConfigured || relayWebPushEnabled
+    }
+}
+
+/// Generates cryptographically strong, URL-safe random owner tokens using macOS CSPRNG.
+public enum RelayOwnerTokenGenerator {
+    public static func generate(byteCount: Int = 32) -> String {
+        let clamped = max(24, min(byteCount, 64))
+        var bytes = [UInt8](repeating: 0, count: clamped)
+        let status = SecRandomCopyBytes(kSecRandomDefault, clamped, &bytes)
+        if status == errSecSuccess {
+            return Data(bytes).base64EncodedString()
+                .replacingOccurrences(of: "+", with: "-")
+                .replacingOccurrences(of: "/", with: "_")
+                .replacingOccurrences(of: "=", with: "")
+        }
+        // Unreachable on healthy macOS; fail over to two UUIDs concatenated (never returns weak short tokens).
+        return (UUID().uuidString + UUID().uuidString).replacingOccurrences(of: "-", with: "").lowercased()
+    }
+}
+
+/// Adaptive first-launch onboarding steps, pure & unit-testable.
+public enum OnboardingStep: String, CaseIterable, Identifiable, Codable, Sendable {
+    case welcome
+    case codex
+    case macNotifications
+    case phonePersonal
+    case relayChoice
+    case ownerToken
+    case relayConnectPair
+    case done
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .welcome: return "Welcome"
+        case .codex: return "Connect Codex"
+        case .macNotifications: return "Mac Notifications"
+        case .phonePersonal: return "Personal Phone Alerts"
+        case .relayChoice: return "Always-On Public Alerts"
+        case .ownerToken: return "Owner Token"
+        case .relayConnectPair: return "Connect & Pair Phone"
+        case .done: return "All Set"
+        }
+    }
+
+    public var linearIndex: Int {
+        switch self {
+        case .welcome: return 1
+        case .codex: return 2
+        case .macNotifications: return 3
+        case .phonePersonal: return 4
+        case .relayChoice: return 5
+        case .ownerToken: return 6
+        case .relayConnectPair: return 7
+        case .done: return 8
+        }
+    }
+
+    public var progressFraction: Double {
+        Double(linearIndex) / Double(Self.allCases.count)
+    }
+
+    public var canSkipStep: Bool {
+        switch self {
+        case .codex, .macNotifications, .phonePersonal, .relayChoice, .ownerToken, .relayConnectPair:
+            return true
+        case .welcome, .done:
+            return false
+        }
+    }
+
+    public func nextStep(fromDeployPath: Bool = false) -> OnboardingStep {
+        switch self {
+        case .welcome: return .codex
+        case .codex: return .macNotifications
+        case .macNotifications: return .phonePersonal
+        case .phonePersonal: return .relayChoice
+        case .relayChoice: return fromDeployPath ? .ownerToken : .done
+        case .ownerToken: return .relayConnectPair
+        case .relayConnectPair: return .done
+        case .done: return .done
+        }
+    }
+
+    public func previousStep(cameFromDeploy: Bool = false) -> OnboardingStep {
+        switch self {
+        case .welcome: return .welcome
+        case .codex: return .welcome
+        case .macNotifications: return .codex
+        case .phonePersonal: return .macNotifications
+        case .relayChoice: return .phonePersonal
+        case .ownerToken: return .relayChoice
+        case .relayConnectPair: return cameFromDeploy ? .ownerToken : .relayChoice
+        case .done: return .relayChoice
+        }
+    }
+
+    public static func shouldAutoShow(
+        hasSavedPreferences: Bool,
+        hasCompletedInitialSync: Bool,
+        preferences: UserPreferences
+    ) -> Bool {
+        if preferences.hasCompletedOnboarding { return false }
+        // Existing upgraded installations already have saved prefs or initial sync completed.
+        if hasSavedPreferences || hasCompletedInitialSync { return false }
+        return true
+    }
+
+    public static func restore(from raw: String) -> OnboardingStep {
+        OnboardingStep(rawValue: raw) ?? .welcome
     }
 }
 
