@@ -54,12 +54,19 @@ final class RadarController: ObservableObject {
     @Published private(set) var isSimulating: Bool = false
     @Published var ntfyBearerToken: String = "" {
         didSet {
-            KeychainStore.saveToken(ntfyBearerToken)
+            if !isPreviewInstance { KeychainStore.saveToken(ntfyBearerToken) }
         }
     }
     @Published var relayOwnerToken: String = "" {
         didSet {
-            KeychainStore.saveToken(relayOwnerToken, account: "relayOwnerToken")
+            if !isPreviewInstance { KeychainStore.saveToken(relayOwnerToken, account: "relayOwnerToken") }
+        }
+    }
+    /// Separate Keychain slot for in-progress Cloudflare setup so generating/regenerating
+    /// a token never overwrites an already-connected relay's credentials.
+    @Published var pendingRelayOwnerToken: String = "" {
+        didSet {
+            if !isPreviewInstance { KeychainStore.saveToken(pendingRelayOwnerToken, account: "relayPendingOwnerToken") }
         }
     }
     @Published private(set) var relayConnected: Bool = false
@@ -73,7 +80,9 @@ final class RadarController: ObservableObject {
 
     var onStateUpdated: ((ResetSnapshot) -> Void)?
     var onOpenOnboardingRequested: (() -> Void)?
+    var onOpenSettingsRequested: (() -> Void)?
     let shouldAutoShowOnboarding: Bool
+    private var isPreviewInstance: Bool = false
 
     private let httpClient: HTTPFetching
     private let relayClient: RelayClient
@@ -124,6 +133,7 @@ final class RadarController: ObservableObject {
         self.redemptionLedger = loadedState.redemptionLedger
         self.ntfyBearerToken = KeychainStore.loadToken()
         self.relayOwnerToken = KeychainStore.loadToken(account: "relayOwnerToken")
+        self.pendingRelayOwnerToken = KeychainStore.loadToken(account: "relayPendingOwnerToken")
 
         self.httpClient = URLSessionHTTPClient()
         self.relayClient = RelayClient()
@@ -160,6 +170,7 @@ final class RadarController: ObservableObject {
         var previewPrefs = UserPreferences()
         previewPrefs.personalIntegrationEnabled = personalEnabled
         previewPrefs.bankedExpiryRemindersEnabled = true
+        self.isPreviewInstance = true
         self.preferences = previewPrefs
         self.persisted = PersistedRadarState()
         self.shouldAutoShowOnboarding = false
@@ -1179,9 +1190,14 @@ final class RadarController: ObservableObject {
 
     // MARK: - Self-Hosted Relay Connection & Secure Phone Pairing (Reusable by V0.7-B Onboarding)
 
-    func connectRelay() {
-        let url = preferences.relayURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        let token = relayOwnerToken.trimmingCharacters(in: .whitespacesAndNewlines)
+    func connectRelay(rawURLOverride: String? = nil, usePendingToken: Bool = false) {
+        let url = (rawURLOverride ?? preferences.relayURL).trimmingCharacters(in: .whitespacesAndNewlines)
+        var credState = RelayCredentialState(
+            activeOwnerToken: relayOwnerToken,
+            pendingOwnerToken: pendingRelayOwnerToken,
+            isConnected: relayConnected
+        )
+        let token = credState.tokenForConnect(preferPending: usePendingToken).trimmingCharacters(in: .whitespacesAndNewlines)
         let allowLocal = preferences.allowInsecureLocalRelay
         relayIsWorking = true
         relayStatusMessage = "Verifying relay…"
@@ -1192,6 +1208,11 @@ final class RadarController: ObservableObject {
                 let verified = try await client.verifyAndInitialize(rawURL: url, ownerToken: token, allowInsecureLocal: allowLocal)
                 self.preferences.relayURL = verified.baseURL.absoluteString
                 self.preferences.relayEnabled = true
+                if usePendingToken && !self.pendingRelayOwnerToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    credState.promotePendingAfterVerifiedConnect()
+                    self.relayOwnerToken = credState.activeOwnerToken
+                    self.pendingRelayOwnerToken = ""
+                }
                 self.relayConnected = true
                 self.relayNtfyConfigured = verified.capabilities.ntfyConfigured
                 self.relayWebPushEnabled = verified.capabilities.webPushEnabled || verified.initResult.initialized
@@ -1199,7 +1220,10 @@ final class RadarController: ObservableObject {
                 self.relayStatusMessage = "Connected (v\(verified.capabilities.relayVersion) · VAPID: \(verified.initResult.vapidSource))"
                 await self.refreshRelayDevicesAsync()
             } catch {
-                self.relayConnected = false
+                // Keep existing active relay connection/credentials untouched on failed setup attempt.
+                if !usePendingToken {
+                    self.relayConnected = false
+                }
                 self.relayStatusMessage = error.localizedDescription
             }
         }
@@ -1282,6 +1306,10 @@ final class RadarController: ObservableObject {
         onOpenOnboardingRequested?()
     }
 
+    func requestOpenSettings() {
+        onOpenSettingsRequested?()
+    }
+
     func setOnboardingStep(_ step: OnboardingStep) {
         preferences.onboardingCurrentStep = step.rawValue
     }
@@ -1296,10 +1324,18 @@ final class RadarController: ObservableObject {
         preferences.onboardingCurrentStep = ""
     }
 
+    /// Generates a new cryptographically secure token into the isolated pending slot
+    /// so any existing connected relay's Keychain credential stays untouched.
     @discardableResult
-    func generateRelayOwnerToken() -> String {
+    func generatePendingRelayOwnerToken() -> String {
+        var cred = RelayCredentialState(
+            activeOwnerToken: relayOwnerToken,
+            pendingOwnerToken: pendingRelayOwnerToken,
+            isConnected: relayConnected
+        )
         let generated = RelayOwnerTokenGenerator.generate(byteCount: 32)
-        relayOwnerToken = generated
+        cred.setGeneratedPendingToken(generated)
+        pendingRelayOwnerToken = cred.pendingOwnerToken
         return generated
     }
 
@@ -1337,6 +1373,7 @@ final class RadarController: ObservableObject {
     }
 
     private func savePreferences() {
+        guard !isPreviewInstance else { return }
         if let data = try? JSONEncoder().encode(preferences) {
             UserDefaults.standard.set(data, forKey: Self.prefsKey)
         }

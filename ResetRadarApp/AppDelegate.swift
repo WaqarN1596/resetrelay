@@ -8,6 +8,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var popover: NSPopover!
     private let controller = RadarController()
     private var onboardingWindowController: OnboardingWindowController?
+    private var settingsWindowController: SettingsWindowController?
     private var wakeObserver: NSObjectProtocol?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -44,6 +45,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self.onboardingWindowController = OnboardingWindowController(controller: self.controller)
             }
             self.onboardingWindowController?.show()
+        }
+        controller.onOpenSettingsRequested = { [weak self] in
+            guard let self else { return }
+            self.popover.performClose(nil)
+            if self.settingsWindowController == nil {
+                self.settingsWindowController = SettingsWindowController(controller: self.controller)
+            }
+            self.settingsWindowController?.show()
         }
 
         // Wake observer: trigger eligible refresh immediately after Mac wakes from sleep

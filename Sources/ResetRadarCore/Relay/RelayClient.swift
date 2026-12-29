@@ -243,6 +243,42 @@ public enum RelayOwnerTokenGenerator {
     }
 }
 
+/// Pure credential transition logic guaranteeing generating or regenerating a pending token
+/// can never overwrite credentials belonging to an existing connected relay.
+public struct RelayCredentialState: Equatable, Sendable {
+    public var activeOwnerToken: String
+    public var pendingOwnerToken: String
+    public var isConnected: Bool
+
+    public init(activeOwnerToken: String = "", pendingOwnerToken: String = "", isConnected: Bool = false) {
+        self.activeOwnerToken = activeOwnerToken
+        self.pendingOwnerToken = pendingOwnerToken
+        self.isConnected = isConnected
+    }
+
+    /// Stores a newly generated token strictly in the pending slot.
+    public mutating func setGeneratedPendingToken(_ newToken: String) {
+        pendingOwnerToken = newToken
+    }
+
+    /// Token to use when verifying a relay connection.
+    public func tokenForConnect(preferPending: Bool) -> String {
+        if preferPending && !pendingOwnerToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return pendingOwnerToken
+        }
+        return activeOwnerToken
+    }
+
+    /// Promotes pending token to active ONLY after successful verification.
+    public mutating func promotePendingAfterVerifiedConnect() {
+        let trimmed = pendingOwnerToken.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        activeOwnerToken = trimmed
+        pendingOwnerToken = ""
+        isConnected = true
+    }
+}
+
 /// Adaptive first-launch onboarding steps, pure & unit-testable.
 public enum OnboardingStep: String, CaseIterable, Identifiable, Codable, Sendable {
     case welcome

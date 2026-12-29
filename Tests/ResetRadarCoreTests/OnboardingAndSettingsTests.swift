@@ -76,4 +76,29 @@ final class OnboardingAndSettingsTests: XCTestCase {
         XCTAssertEqual(OnboardingStep.done.progressFraction, 1.0, accuracy: 0.0001)
         XCTAssertEqual(OnboardingStep.restore(from: "nonexistent"), .welcome)
     }
+
+    func testPendingOwnerTokenDoesNotOverwriteConnectedRelayCredentials() {
+        var creds = RelayCredentialState(
+            activeOwnerToken: "existing-connected-token-1234567890",
+            pendingOwnerToken: "",
+            isConnected: true
+        )
+
+        // Generating and regenerating pending token leaves active credential untouched
+        creds.setGeneratedPendingToken("pending-token-first-1234567890")
+        creds.setGeneratedPendingToken("pending-token-second-1234567890")
+        XCTAssertEqual(creds.activeOwnerToken, "existing-connected-token-1234567890")
+        XCTAssertEqual(creds.pendingOwnerToken, "pending-token-second-1234567890")
+        XCTAssertTrue(creds.isConnected)
+
+        // Connecting with preferPending selects pending; re-verifying existing uses active
+        XCTAssertEqual(creds.tokenForConnect(preferPending: true), "pending-token-second-1234567890")
+        XCTAssertEqual(creds.tokenForConnect(preferPending: false), "existing-connected-token-1234567890")
+
+        // Only after successful verification does promotion occur
+        creds.promotePendingAfterVerifiedConnect()
+        XCTAssertEqual(creds.activeOwnerToken, "pending-token-second-1234567890")
+        XCTAssertEqual(creds.pendingOwnerToken, "")
+        XCTAssertTrue(creds.isConnected)
+    }
 }

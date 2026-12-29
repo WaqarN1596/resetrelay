@@ -16,11 +16,11 @@ struct OnboardingView: View {
     @State private var copiedTokenFeedback: Bool = false
     @State private var copiedPairFeedback: Bool = false
 
-    init(controller: RadarController, onClose: @escaping () -> Void) {
+    init(controller: RadarController, initialStep: OnboardingStep? = nil, onClose: @escaping () -> Void) {
         self.controller = controller
         self._notifications = ObservedObject(wrappedValue: controller.notifications)
         self.onClose = onClose
-        let initial = OnboardingStep.restore(from: controller.preferences.onboardingCurrentStep)
+        let initial = initialStep ?? OnboardingStep.restore(from: controller.preferences.onboardingCurrentStep)
         self._step = State(initialValue: initial)
         self._cameFromDeploy = State(initialValue: initial == .ownerToken || initial == .relayConnectPair)
     }
@@ -46,8 +46,8 @@ struct OnboardingView: View {
                 runCodexDetection()
             } else if newStep == .macNotifications {
                 notifications.refreshSettings()
-            } else if newStep == .ownerToken && controller.relayOwnerToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                controller.generateRelayOwnerToken()
+            } else if newStep == .ownerToken && controller.pendingRelayOwnerToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                controller.generatePendingRelayOwnerToken()
             }
         }
         .onAppear {
@@ -185,7 +185,7 @@ struct OnboardingView: View {
                 }
             }
 
-            if !codexFound {
+            if codexChecked && !codexFound {
                 Text("Install the Codex CLI (or set a custom path later in Settings → Codex) to enable personal usage monitoring.")
                     .font(.caption)
                     .foregroundColor(.secondary)
@@ -387,21 +387,29 @@ struct OnboardingView: View {
     }
 
     private var ownerTokenStep: some View {
-        VStack(alignment: .leading, spacing: 13) {
-            Text("ResetRelay generated a unique random **Owner Token** locally and stored it in your macOS Keychain. Paste this exact value into `OWNER_TOKEN` during Cloudflare deployment.")
+        let tokenValue = controller.pendingRelayOwnerToken.isEmpty ? controller.relayOwnerToken : controller.pendingRelayOwnerToken
+        return VStack(alignment: .leading, spacing: 13) {
+            Text("ResetRelay generated a unique random **Owner Token** locally and stored it in a separate pending macOS Keychain slot. Paste this exact value into `OWNER_TOKEN` during Cloudflare deployment.")
                 .font(.callout)
                 .foregroundColor(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
 
+            if controller.relayConnected {
+                Text("Your existing connected relay's credentials are safe — generating or regenerating a pending token will not replace them until a new relay verifies successfully.")
+                    .font(.caption)
+                    .foregroundColor(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 8) {
                     if revealOwnerToken {
-                        Text(controller.relayOwnerToken)
+                        Text(tokenValue)
                             .font(.system(.caption, design: .monospaced))
                             .textSelection(.enabled)
                             .lineLimit(2)
                     } else {
-                        Text(String(repeating: "•", count: min(32, max(16, controller.relayOwnerToken.count))))
+                        Text(String(repeating: "•", count: min(32, max(16, tokenValue.count))))
                             .font(.system(.caption, design: .monospaced))
                     }
                     Spacer()
@@ -414,14 +422,14 @@ struct OnboardingView: View {
                 HStack(spacing: 8) {
                     Button(copiedTokenFeedback ? "Copied!" : "Copy Token") {
                         NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(controller.relayOwnerToken, forType: .string)
+                        NSPasteboard.general.setString(tokenValue, forType: .string)
                         copiedTokenFeedback = true
                     }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.small)
 
                     Button("Regenerate") {
-                        controller.generateRelayOwnerToken()
+                        controller.generatePendingRelayOwnerToken()
                         copiedTokenFeedback = false
                     }
                     .controlSize(.small)
@@ -436,7 +444,7 @@ struct OnboardingView: View {
                 Text("2. Sign in to Cloudflare Free and authorize cloning `relay/` to your GitHub account.")
                 Text("3. When prompted for **`OWNER_TOKEN`**, paste the token you copied above.")
                 Text("4. Leave `VAPID_*` fields blank — your relay auto-generates unique keys on first connect.")
-                Text("5. Return here (your progress and Keychain token are saved!) and click **Continue**.")
+                Text("5. Return here (your progress and pending Keychain token are saved!) and click **Continue**.")
             }
             .font(.caption)
             .foregroundColor(.secondary)
@@ -449,7 +457,8 @@ struct OnboardingView: View {
     }
 
     private var relayConnectPairStep: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        let usingPending = !controller.pendingRelayOwnerToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return VStack(alignment: .leading, spacing: 12) {
             Text("Enter your deployed `workers.dev` HTTPS URL to verify your relay, initialize Web Push keys, and optionally pair your phone.")
                 .font(.callout)
                 .foregroundColor(.secondary)
@@ -458,12 +467,12 @@ struct OnboardingView: View {
             VStack(alignment: .leading, spacing: 8) {
                 TextField("Relay URL (https://your-relay.workers.dev)", text: binding(\.relayURL))
                     .textFieldStyle(.roundedBorder)
-                SecureField("Owner token (stored in Keychain)", text: $controller.relayOwnerToken)
+                SecureField(usingPending ? "Pending owner token loaded from Keychain" : "Owner token (stored in Keychain)", text: usingPending ? $controller.pendingRelayOwnerToken : $controller.relayOwnerToken)
                     .textFieldStyle(.roundedBorder)
 
                 HStack(spacing: 8) {
-                    Button(controller.relayIsWorking ? "Verifying…" : (controller.relayConnected ? "Re-verify Relay" : "Connect Relay")) {
-                        controller.connectRelay()
+                    Button(controller.relayIsWorking ? "Verifying…" : (controller.relayConnected && !usingPending ? "Re-verify Relay" : "Connect Relay")) {
+                        controller.connectRelay(usePendingToken: usingPending)
                     }
                     .buttonStyle(.borderedProminent)
                     .disabled(controller.relayIsWorking)
@@ -536,7 +545,10 @@ struct OnboardingView: View {
             .background(Color.secondary.opacity(0.08))
             .cornerRadius(10)
 
-            Text("You can reopen this guide anytime from **Settings → General → Setup Guide…**. Click the radar icon in your menu bar to view live status.")
+            Toggle("Launch ResetRelay at login", isOn: binding(\.launchAtLogin))
+                .padding(.top, 2)
+
+            Text("You can reopen this guide anytime from **Settings → General → Open Setup Guide…** Click the radar icon in your menu bar to view live status.")
                 .font(.caption)
                 .foregroundColor(.secondary)
                 .fixedSize(horizontal: false, vertical: true)

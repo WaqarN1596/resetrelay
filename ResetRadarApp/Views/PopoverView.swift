@@ -5,7 +5,6 @@ import ResetRadarCore
 private enum PopoverTab: Hashable {
     case radar
     case history
-    case settings
 }
 
 struct PopoverView: View {
@@ -31,7 +30,7 @@ struct PopoverView: View {
 
                     Spacer()
 
-                    Text(tab == .history ? "Reset History" : "Settings")
+                    Text("Reset History")
                         .font(.headline)
 
                     Spacer()
@@ -50,8 +49,6 @@ struct PopoverView: View {
             case .history:
                 HistoryView(events: controller.snapshot.events)
                     .onAppear { controller.refreshHistoryOnDemand() }
-            case .settings:
-                SettingsView(controller: controller)
             }
         }
         .frame(width: 332)
@@ -777,7 +774,7 @@ struct PopoverView: View {
             .accessibilityLabel("Open reset history")
 
             Button {
-                tab = .settings
+                controller.requestOpenSettings()
             } label: {
                 Image(systemName: "gearshape")
                     .font(.caption)
