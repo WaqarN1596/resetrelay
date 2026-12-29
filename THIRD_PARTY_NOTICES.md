@@ -1,6 +1,12 @@
 # Third-Party Notices & Data Provider Attribution
 
-ResetRelay has **zero third-party Swift/npm/Python runtime dependencies**. It is built solely with Apple system frameworks (`Foundation`, `SwiftUI`, `AppKit`, `UserNotifications`, `ServiceManagement`, `Security`).
+The ResetRelay **macOS app** has **zero third-party Swift/npm/Python runtime dependencies**. It is built solely with Apple system frameworks (`Foundation`, `SwiftUI`, `AppKit`, `UserNotifications`, `ServiceManagement`, `Security`, `CoreImage`).
+
+The optional self-hosted **Cloudflare Worker relay** (`relay/`, V0.6-B) also has **zero runtime dependencies** (using native Workers Web Crypto and `fetch` APIs). Its development/build toolchain (`devDependencies` in `relay/package-lock.json`) uses:
+- `typescript` (Apache-2.0)
+- `vitest` (MIT)
+- `wrangler` (Apache-2.0 / MIT)
+- `@cloudflare/workers-types` (Apache-2.0 / MIT)
 
 ## Public Data Providers
 

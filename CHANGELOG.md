@@ -2,7 +2,18 @@
 
 All notable changes to ResetRelay will be documented in this file.
 
-## [0.6.0-a] — Unreleased (`feature/scheduled-phone-notifications`)
+## [0.6.0-b] — Unreleased (`feature/self-hosted-cloudflare-relay`)
+
+### Added
+- Self-contained, zero-runtime-dependency Cloudflare Worker relay under `relay/` for optional user-owned, always-on public Codex reset monitoring.
+- Staggered public provider adapters respecting rate limits, `ETag`/`Last-Modified`, `Retry-After`, bounded UTF-8 response sizes, and identifying `User-Agent`: `codex-reset.com` (dual `reset_outlook` + global-only forecast), `tibosay.com`, `codex-resets.com`, and `gpt-resets.com` RSS (GUID UTC timestamp preference).
+- D1 schema & repository (`relay/migrations/0001_init.sql`, `relay/src/db.ts`) with bounded retention (`events <= 100`, `deliveries <= 200`, `devices <= 10`, `subscriptions <= 10`), owner/device nullable `device_id` subscriptions, baseline-on-first-poll flood suppression, and deduplicated delivery tracking.
+- Native Web Crypto Web Push sender (VAPID ES256 JWT + RFC 8291 `aes128gcm`) and optional disabled-by-default HTTPS-only `ntfy` sender with SSRF protections.
+- Single-use expiring pairing token flow, device revocation, constant-time bearer auth, push-endpoint host allowlist, and owner-only routes (`pairing`, `devices`, `preferences` write, `test-notification`).
+- Minimal `relay/public/index.html` placeholder (V0.6-C PWA reserved) with required `Data: codex-reset.com` attribution.
+- 15 Vitest unit/integration tests + `tsc --noEmit` + `wrangler deploy --dry-run` verification and CI job (`relay-test-and-typecheck`). No cloud resources deployed.
+
+## [0.6.0-a] — 2026-12-28
 
 ### Added
 - `ROADMAP.md` capturing the local-first three-component architecture (`ResetRelay Mac`, user-hosted `ResetRelay Relay` Cloudflare Worker V0.6-B, `ResetRelay Mobile` PWA V0.6-C, and Deploy to Cloudflare V0.6-D).
