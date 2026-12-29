@@ -263,19 +263,36 @@ export function badgeForEvent(ev, lastConfirmedIso = null, nowMs = Date.now()) {
   return { label: "Report", tone: "neutral" };
 }
 
+export function formatConfidenceLabel(forecast) {
+  if (typeof forecast?.confidence === "string" && forecast.confidence.trim()) {
+    const c = forecast.confidence.trim();
+    return `${c.charAt(0).toUpperCase()}${c.slice(1).toLowerCase()} confidence`;
+  }
+  if (forecast?.scope === "global_or_new_banked") return "Global or banked";
+  if (forecast?.scope === "global_only") return "Global only";
+  return "Estimate";
+}
+
 export function filterHistoryEvents(events, filter) {
   if (!Array.isArray(events)) return [];
+  const sorted = [...events].sort((a, b) => {
+    const ta = Date.parse(a?.eventTimestamp || "");
+    const tb = Date.parse(b?.eventTimestamp || "");
+    const sa = Number.isFinite(ta) ? ta : 0;
+    const sb = Number.isFinite(tb) ? tb : 0;
+    return sb - sa;
+  });
   switch (filter) {
     case "resets":
-      return events.filter((e) => e.classification === "resetConfirmed" || e.classification === "resetPropagating" || e.classification === "resetInitiated");
+      return sorted.filter((e) => e.classification === "resetConfirmed" || e.classification === "resetPropagating" || e.classification === "resetInitiated");
     case "announcements":
-      return events.filter((e) => e.classification === "officialAnnouncement");
+      return sorted.filter((e) => e.classification === "officialAnnouncement");
     case "hints":
-      return events.filter((e) => e.classification === "officialHint");
+      return sorted.filter((e) => e.classification === "officialHint");
     case "banked":
-      return events.filter((e) => e.classification === "bankedResetAvailable" || e.classification === "bankedResetAnnounced");
+      return sorted.filter((e) => e.classification === "bankedResetAvailable" || e.classification === "bankedResetAnnounced");
     default:
-      return events;
+      return sorted;
   }
 }
 

@@ -3,6 +3,7 @@ import {
   badgeForEvent,
   detectInstallContext,
   filterHistoryEvents,
+  formatConfidenceLabel,
   formatResetTimestamp,
   formatStatusPresentation,
   relativeTime,
@@ -260,7 +261,7 @@ function renderOverview() {
     );
 
     const metaRowChildren = [
-      el("span", { textContent: primary.confidence ? `${capitalize(primary.confidence)} confidence` : primary.scope }),
+      el("span", { textContent: formatConfidenceLabel(primary) }),
     ];
     if (sec24 !== null) {
       metaRowChildren.push(el("span", { textContent: `TiboSay · ${sec24}%` }));

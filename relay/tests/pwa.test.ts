@@ -6,6 +6,7 @@ import {
   badgeForEvent,
   detectInstallContext,
   filterHistoryEvents,
+  formatConfidenceLabel,
   formatResetTimestamp,
   formatStatusPresentation,
   isCacheablePublicDataPath,
@@ -122,19 +123,33 @@ describe("ResetRelay Mobile PWA helpers & RULES.md parity", () => {
     expect(prevYear).toContain("2025");
   });
 
-  it("filters history events cleanly by category", () => {
+  it("sorts history events strictly newest first and filters cleanly by category", () => {
     const events = [
-      { classification: "resetConfirmed" },
-      { classification: "resetPropagating" },
-      { classification: "officialAnnouncement" },
-      { classification: "officialHint" },
-      { classification: "bankedResetAvailable" },
+      { id: "old-banked", classification: "bankedResetAvailable", eventTimestamp: "2026-12-26T05:00:00Z" },
+      { id: "newest", classification: "officialAnnouncement", eventTimestamp: "2026-12-29T01:00:00Z" },
+      { id: "hint", classification: "officialHint", eventTimestamp: "2026-12-28T19:00:00Z" },
+      { id: "confirmed", classification: "resetConfirmed", eventTimestamp: "2026-12-28T23:30:00Z" },
+      { id: "rollout", classification: "resetPropagating", eventTimestamp: "2026-12-28T23:10:00Z" },
     ];
-    expect(filterHistoryEvents(events, "all")).toHaveLength(5);
-    expect(filterHistoryEvents(events, "resets")).toHaveLength(2);
+    expect(filterHistoryEvents(events, "all").map((e: any) => e.id)).toEqual([
+      "newest",
+      "confirmed",
+      "rollout",
+      "hint",
+      "old-banked",
+    ]);
+    expect(filterHistoryEvents(events, "resets").map((e: any) => e.id)).toEqual(["confirmed", "rollout"]);
     expect(filterHistoryEvents(events, "announcements")).toHaveLength(1);
     expect(filterHistoryEvents(events, "hints")).toHaveLength(1);
     expect(filterHistoryEvents(events, "banked")).toHaveLength(1);
+  });
+
+  it("formats forecast confidence consistently with macOS ResetRelay", () => {
+    expect(formatConfidenceLabel({ confidence: "low", scope: "global_or_new_banked" })).toBe("Low confidence");
+    expect(formatConfidenceLabel({ confidence: "medium", scope: "global_only" })).toBe("Medium confidence");
+    expect(formatConfidenceLabel({ confidence: "high", scope: "global_or_new_banked" })).toBe("High confidence");
+    expect(formatConfidenceLabel({ confidence: null, scope: "global_or_new_banked" })).toBe("Global or banked");
+    expect(formatConfidenceLabel({ confidence: null, scope: "global_only" })).toBe("Global only");
   });
 
   it("sanitizes external URLs and notification click targets against javascript:/data: XSS", () => {
