@@ -101,4 +101,32 @@ final class OnboardingAndSettingsTests: XCTestCase {
         XCTAssertEqual(creds.pendingOwnerToken, "")
         XCTAssertTrue(creds.isConnected)
     }
+
+    func testSubscriptionPlanInferenceAndFreshAutoRedemptionDefault() throws {
+        // Fresh installation defaults: auto-redemption MUST be disabled & plan auto-selectable
+        let fresh = UserPreferences()
+        XCTAssertFalse(fresh.autoRedemptionEnabled)
+        XCTAssertFalse(fresh.subscriptionPlanManuallySet)
+        XCTAssertEqual(fresh.selectedPlan, .any)
+
+        XCTAssertEqual(SubscriptionPlan.infer(fromAccountPlanType: "pro"), .pro)
+        XCTAssertEqual(SubscriptionPlan.infer(fromAccountPlanType: "ChatGPT Plus"), .plus)
+        XCTAssertEqual(SubscriptionPlan.infer(fromAccountPlanType: "team"), .team)
+        XCTAssertEqual(SubscriptionPlan.infer(fromAccountPlanType: "enterprise"), .enterprise)
+        XCTAssertEqual(SubscriptionPlan.infer(fromAccountPlanType: "chatgpt_work"), .work)
+        XCTAssertNil(SubscriptionPlan.infer(fromAccountPlanType: nil))
+        XCTAssertNil(SubscriptionPlan.infer(fromAccountPlanType: "unknown_tier"))
+
+        // Legacy saved manual plan choice preserves manual override flag
+        let manualLegacy = #"{"selectedPlan": "plus"}"#.data(using: .utf8)!
+        let decodedManual = try JSONDecoder().decode(UserPreferences.self, from: manualLegacy)
+        XCTAssertEqual(decodedManual.selectedPlan, .plus)
+        XCTAssertTrue(decodedManual.subscriptionPlanManuallySet)
+
+        // Legacy "any" allows auto-selection when Codex connects
+        let anyLegacy = #"{"selectedPlan": "any"}"#.data(using: .utf8)!
+        let decodedAny = try JSONDecoder().decode(UserPreferences.self, from: anyLegacy)
+        XCTAssertEqual(decodedAny.selectedPlan, .any)
+        XCTAssertFalse(decodedAny.subscriptionPlanManuallySet)
+    }
 }

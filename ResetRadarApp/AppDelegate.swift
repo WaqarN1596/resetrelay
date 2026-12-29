@@ -38,13 +38,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         controller.notifications.onOpenPopoverRequested = { [weak self] in
             self?.showPopover()
         }
-        controller.onOpenOnboardingRequested = { [weak self] in
+        controller.onOpenOnboardingRequested = { [weak self] step in
             guard let self else { return }
             self.popover.performClose(nil)
             if self.onboardingWindowController == nil {
                 self.onboardingWindowController = OnboardingWindowController(controller: self.controller)
             }
-            self.onboardingWindowController?.show()
+            self.onboardingWindowController?.show(at: step)
         }
         controller.onOpenSettingsRequested = { [weak self] in
             guard let self else { return }

@@ -121,9 +121,34 @@ struct SettingsView: View {
                     }
                 }
 
-                Picker("Subscription plan", selection: binding(\.selectedPlan)) {
+                Picker("Subscription plan", selection: Binding(
+                    get: { controller.preferences.selectedPlan },
+                    set: { newPlan in
+                        controller.preferences.selectedPlan = newPlan
+                        controller.preferences.subscriptionPlanManuallySet = true
+                    }
+                )) {
                     ForEach(SubscriptionPlan.allCases) { plan in
                         Text(plan.displayName).tag(plan)
+                    }
+                }
+
+                if controller.personalSnapshot.connectionState == .connected,
+                   let inferred = SubscriptionPlan.infer(fromAccountPlanType: controller.personalSnapshot.planType) {
+                    HStack(spacing: 8) {
+                        Text(controller.preferences.subscriptionPlanManuallySet
+                             ? "Manual override active (Codex reported \(inferred.displayName))."
+                             : "Auto-selected from connected Codex account (\(inferred.displayName)).")
+                            .font(.caption2)
+                            .foregroundColor(.secondary)
+                        if controller.preferences.subscriptionPlanManuallySet {
+                            Button("Use Detected") {
+                                controller.preferences.subscriptionPlanManuallySet = false
+                                controller.preferences.selectedPlan = inferred
+                            }
+                            .font(.caption2)
+                            .buttonStyle(.link)
+                        }
                     }
                 }
             }
@@ -454,7 +479,13 @@ struct SettingsView: View {
                             set: { controller.authorizeAndEnableAutoRedemption($0) }
                         )
                     )
-                    .disabled(p.connectionState != .connected && !controller.preferences.autoRedemptionEnabled)
+                    .disabled(controller.isIsolatedTestProfile || (p.connectionState != .connected && !controller.preferences.autoRedemptionEnabled))
+
+                    if controller.isIsolatedTestProfile {
+                        Text("Disabled in isolated test profile so real banked reset credits cannot be consumed.")
+                            .font(.caption)
+                            .foregroundColor(.orange)
+                    }
 
                     if controller.preferences.autoRedemptionEnabled {
                         Picker("Redeem before expiry", selection: binding(\.autoRedemptionLeadTimeMinutes)) {
@@ -496,10 +527,16 @@ struct SettingsView: View {
                     .fixedSize(horizontal: false, vertical: true)
 
                 HStack(spacing: 10) {
+                    Button {
+                        controller.requestOpenOnboarding(at: .relayChoice)
+                    } label: {
+                        Label("Guided Relay Setup…", systemImage: "wand.and.stars")
+                    }
+                    .buttonStyle(.borderedProminent)
                     Link(destination: RelayClient.deployToCloudflareURL) {
                         Label("Deploy to Cloudflare ↗", systemImage: "cloud.fill")
                     }
-                    Link("Deployment Guide ↗", destination: URL(string: "https://github.com/WaqarN1596/resetrelay/blob/main/relay/README.md")!)
+                    Link("Guide ↗", destination: URL(string: "https://github.com/WaqarN1596/resetrelay/blob/main/relay/README.md")!)
                         .font(.caption)
                 }
 
@@ -716,7 +753,8 @@ struct SettingsView: View {
     // MARK: - 6. About
 
     private var aboutSection: some View {
-        let appVersion = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.0.0"
+        let appVersion = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0.7.0"
+        let buildNumber = (Bundle.main.infoDictionary?["CFBundleVersion"] as? String) ?? "7002"
         return VStack(alignment: .leading, spacing: 14) {
             groupCard("ResetRelay") {
                 HStack(spacing: 14) {
@@ -730,7 +768,7 @@ struct SettingsView: View {
                     VStack(alignment: .leading, spacing: 3) {
                         Text("ResetRelay")
                             .font(.title3.weight(.semibold))
-                        Text("Version \(appVersion) (V0.7-B) · MIT License")
+                        Text("Version \(appVersion) (Build \(buildNumber)) · MIT License")
                             .font(.caption)
                             .foregroundColor(.secondary)
                         Text("Lightweight, native macOS menu bar utility for Codex resets.")

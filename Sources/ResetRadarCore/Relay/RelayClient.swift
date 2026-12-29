@@ -420,7 +420,7 @@ public struct RelayClient: Sendable {
 
     public init(
         transport: RelayHTTPTransport = URLSessionRelayTransport(),
-        userAgent: String = "ResetRelay-Mac/0.7.0-a (+https://github.com/WaqarN1596/resetrelay)"
+        userAgent: String = "ResetRelay-Mac/0.7.0 (+https://github.com/WaqarN1596/resetrelay)"
     ) {
         self.transport = transport
         self.userAgent = userAgent

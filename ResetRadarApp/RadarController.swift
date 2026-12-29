@@ -79,9 +79,12 @@ final class RadarController: ObservableObject {
     @Published private(set) var phoneTestStatus: String?
 
     var onStateUpdated: ((ResetSnapshot) -> Void)?
-    var onOpenOnboardingRequested: (() -> Void)?
+    var onOpenOnboardingRequested: ((OnboardingStep?) -> Void)?
     var onOpenSettingsRequested: (() -> Void)?
     let shouldAutoShowOnboarding: Bool
+    let isIsolatedTestProfile: Bool
+    let activeTestProfileName: String?
+    private let userDefaults: UserDefaults
     private var isPreviewInstance: Bool = false
 
     private let httpClient: HTTPFetching
@@ -90,7 +93,7 @@ final class RadarController: ObservableObject {
     private let redemptionExecutor: AutoRedemptionExecuting
     private let providers: [ResetDataProvider]
     private let engine = ResetIntelligenceEngine()
-    private let store = SnapshotStore()
+    private let store: SnapshotStore
     let notifications = NotificationManager()
 
     private var persisted: PersistedRadarState
@@ -115,10 +118,29 @@ final class RadarController: ObservableObject {
     private static let historyRefreshInterval: TimeInterval = 30 * 60 // 30 min
 
     init() {
-        let hasSavedPrefs = UserDefaults.standard.data(forKey: Self.prefsKey) != nil
-        let loadedPrefs = Self.loadPreferences()
+        let envProfile = ProcessInfo.processInfo.environment["RESETRELAY_TEST_PROFILE"]?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .filter { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" }
+        let profileName = (envProfile?.isEmpty == false) ? envProfile : nil
+        self.activeTestProfileName = profileName
+        self.isIsolatedTestProfile = profileName != nil
+
+        let defaults: UserDefaults
+        if let profileName {
+            defaults = UserDefaults(suiteName: "com.resetradar.app.test.\(profileName)") ?? .standard
+            let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+            let testDir = appSupport.appendingPathComponent("ResetRadarTestProfiles/\(profileName)", isDirectory: true)
+            self.store = SnapshotStore(directory: testDir)
+        } else {
+            defaults = .standard
+            self.store = SnapshotStore()
+        }
+        self.userDefaults = defaults
+
+        let hasSavedPrefs = defaults.data(forKey: Self.prefsKey) != nil
+        let loadedPrefs = Self.loadPreferences(from: defaults)
         self.preferences = loadedPrefs
-        let loadedState = store.load()
+        let loadedState = self.store.load()
         self.persisted = loadedState
         self.shouldAutoShowOnboarding = OnboardingStep.shouldAutoShow(
             hasSavedPreferences: hasSavedPrefs,
@@ -171,6 +193,10 @@ final class RadarController: ObservableObject {
         previewPrefs.personalIntegrationEnabled = personalEnabled
         previewPrefs.bankedExpiryRemindersEnabled = true
         self.isPreviewInstance = true
+        self.isIsolatedTestProfile = false
+        self.activeTestProfileName = nil
+        self.userDefaults = .standard
+        self.store = SnapshotStore()
         self.preferences = previewPrefs
         self.persisted = PersistedRadarState()
         self.shouldAutoShowOnboarding = false
@@ -294,6 +320,14 @@ final class RadarController: ObservableObject {
             var changed = !self.personalSnapshot.isSemanticallyEqual(to: nextSnap)
             self.personalSnapshot = nextSnap
 
+            // Auto-select subscription plan from connected Codex account unless user explicitly overrode it.
+            if nextSnap.connectionState == .connected,
+               !self.preferences.subscriptionPlanManuallySet,
+               let inferred = SubscriptionPlan.infer(fromAccountPlanType: nextSnap.planType),
+               self.preferences.selectedPlan != inferred {
+                self.preferences.selectedPlan = inferred
+            }
+
             if !detected.isEmpty {
                 for ev in detected {
                     self.personalResetEvents.insert(ev, at: 0)
@@ -404,6 +438,11 @@ final class RadarController: ObservableObject {
 
     func authorizeAndEnableAutoRedemption(_ enabled: Bool) {
         if enabled {
+            // Hard safety lock: isolated test profiles can NEVER consume real banked reset credits.
+            guard !isIsolatedTestProfile else {
+                preferences.autoRedemptionEnabled = false
+                return
+            }
             guard personalSnapshot.connectionState == .connected,
                   let key = personalSnapshot.accountKey, !key.isEmpty else {
                 return
@@ -465,6 +504,7 @@ final class RadarController: ObservableObject {
         firstSnapshot: PersonalAccountSnapshot?,
         latestSnapshot: PersonalAccountSnapshot
     ) async {
+        guard !isIsolatedTestProfile else { return }
         guard !isRedeemingBankedCredit else { return }
         guard preferences.personalIntegrationEnabled,
               preferences.autoRedemptionEnabled else { return }
@@ -1302,8 +1342,8 @@ final class RadarController: ObservableObject {
 
     // MARK: - Onboarding Helpers (Reusable by Settings & Onboarding Window)
 
-    func requestOpenOnboarding() {
-        onOpenOnboardingRequested?()
+    func requestOpenOnboarding(at step: OnboardingStep? = nil) {
+        onOpenOnboardingRequested?(step)
     }
 
     func requestOpenSettings() {
@@ -1364,8 +1404,8 @@ final class RadarController: ObservableObject {
 
     // MARK: - Preferences & Launch at Login
 
-    private static func loadPreferences() -> UserPreferences {
-        guard let data = UserDefaults.standard.data(forKey: prefsKey),
+    private static func loadPreferences(from defaults: UserDefaults = .standard) -> UserPreferences {
+        guard let data = defaults.data(forKey: prefsKey),
               let prefs = try? JSONDecoder().decode(UserPreferences.self, from: data) else {
             return UserPreferences()
         }
@@ -1375,7 +1415,7 @@ final class RadarController: ObservableObject {
     private func savePreferences() {
         guard !isPreviewInstance else { return }
         if let data = try? JSONEncoder().encode(preferences) {
-            UserDefaults.standard.set(data, forKey: Self.prefsKey)
+            userDefaults.set(data, forKey: Self.prefsKey)
         }
     }
 

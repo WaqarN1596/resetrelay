@@ -12,8 +12,17 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
         super.init()
     }
 
-    func show() {
+    func show(at initialStep: OnboardingStep? = nil) {
         if let existing = window {
+            if let initialStep {
+                existing.contentViewController = NSHostingController(
+                    rootView: OnboardingView(
+                        controller: controller,
+                        initialStep: initialStep,
+                        onClose: { [weak self] in self?.close() }
+                    )
+                )
+            }
             NSApp.activate(ignoringOtherApps: true)
             existing.makeKeyAndOrderFront(nil)
             return
@@ -22,6 +31,7 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
         let hosting = NSHostingController(
             rootView: OnboardingView(
                 controller: controller,
+                initialStep: initialStep,
                 onClose: { [weak self] in self?.close() }
             )
         )

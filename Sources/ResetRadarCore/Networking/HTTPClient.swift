@@ -39,7 +39,7 @@ public protocol HTTPFetching: Sendable {
 /// Last-Modified conditional requests, Retry-After handling, bounded in-memory cache,
 /// and content-hash unchanged detection so callers skip redundant JSON decoding.
 public actor URLSessionHTTPClient: HTTPFetching {
-    public static let userAgent = "ResetRelay/0.1.0 (+https://github.com/WaqarN1596/resetrelay; macOS menu bar utility)"
+    public static let userAgent = "ResetRelay/0.7.0 (+https://github.com/WaqarN1596/resetrelay; macOS menu bar utility)"
 
     private struct CacheEntry {
         let data: Data
