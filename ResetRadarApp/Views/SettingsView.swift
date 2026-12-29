@@ -218,23 +218,94 @@ struct SettingsView: View {
 
                 Divider()
 
-                // 5. Phone Notifications (Optional, via ntfy)
-                groupSection("Phone Notifications (ntfy)") {
-                    Toggle("Send alerts to iPhone via ntfy", isOn: binding(\.phoneNotificationsEnabled))
+                // 5. Phone Notifications (Guided ntfy setup + QR code)
+                groupSection("Phone Notifications") {
+                    Toggle("Enable personal phone notifications", isOn: binding(\.phoneNotificationsEnabled))
                         .font(.caption)
 
                     if controller.preferences.phoneNotificationsEnabled {
-                        TextField("Server URL", text: binding(\.ntfyServerURL))
-                            .textFieldStyle(.roundedBorder)
-                            .font(.caption)
+                        Text("1. Install the free ntfy app on iPhone or Android.\n2. Generate a private topic and scan the QR code.\n3. Tap Send Test to confirm delivery.")
+                            .font(.caption2)
+                            .foregroundColor(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
 
-                        TextField("Topic (keep private)", text: binding(\.ntfyTopic))
-                            .textFieldStyle(.roundedBorder)
-                            .font(.caption)
+                        HStack(spacing: 8) {
+                            TextField("Unlisted topic (keep private)", text: binding(\.ntfyTopic))
+                                .textFieldStyle(.roundedBorder)
+                                .font(.caption)
+                            Button("Generate") {
+                                controller.generateRandomNtfyTopic()
+                            }
+                            .controlSize(.small)
+                            .help("Generate a random unlisted topic name (not an authenticated private topic)")
+                        }
 
-                        SecureField("Optional Bearer token (Keychain)", text: $controller.ntfyBearerToken)
-                            .textFieldStyle(.roundedBorder)
+                        if !controller.preferences.ntfyTopic.isEmpty,
+                           let deepLink = ScheduledPhoneReminderEngine.subscriptionDeepLink(
+                               serverURL: controller.preferences.ntfyServerURL,
+                               topic: controller.preferences.ntfyTopic
+                           ),
+                           let qr = QRCodeGenerator.image(for: deepLink.absoluteString, dimension: 120) {
+                            HStack(alignment: .top, spacing: 10) {
+                                Image(nsImage: qr)
+                                    .interpolation(.none)
+                                    .resizable()
+                                    .frame(width: 96, height: 96)
+                                    .background(Color.white)
+                                    .cornerRadius(6)
+                                    .accessibilityLabel("Subscription QR code for ntfy")
+
+                                VStack(alignment: .leading, spacing: 5) {
+                                    Button("Copy Link") {
+                                        NSPasteboard.general.clearContents()
+                                        NSPasteboard.general.setString(deepLink.absoluteString, forType: .string)
+                                    }
+                                    .controlSize(.small)
+
+                                    Button("Send Test") {
+                                        controller.sendTestPhoneNotification()
+                                    }
+                                    .controlSize(.small)
+
+                                    Button("Disconnect") {
+                                        controller.disconnectPhoneNotifications()
+                                    }
+                                    .controlSize(.small)
+                                    .foregroundColor(.red)
+                                }
+                            }
+                        } else {
+                            HStack(spacing: 8) {
+                                Button("Send Test") {
+                                    controller.sendTestPhoneNotification()
+                                }
+                                .controlSize(.small)
+                                Button("Disconnect") {
+                                    controller.disconnectPhoneNotifications()
+                                }
+                                .controlSize(.small)
+                            }
+                        }
+
+                        if let status = controller.phoneTestStatus {
+                            Text(status)
+                                .font(.caption2)
+                                .foregroundColor(status.hasPrefix("Failed") ? .red : .secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+
+                        Text("Alerts sent to phone:")
+                            .font(.caption2.weight(.medium))
+                            .foregroundColor(.secondary)
+                        Toggle("Verified personal resets", isOn: binding(\.phoneNotifyPersonalResets))
                             .font(.caption)
+                            .padding(.leading, 8)
+                        Toggle("Banked reset expiry reminders (advance-scheduled)", isOn: binding(\.phoneNotifyBankedExpiry))
+                            .font(.caption)
+                            .padding(.leading, 8)
+                        Toggle("Automatic redemption outcomes", isOn: binding(\.phoneNotifyAutoRedemption))
+                            .font(.caption)
+                            .padding(.leading, 8)
 
                         ForEach(NotificationCategory.allCases) { cat in
                             Toggle(cat.displayName, isOn: Binding(
@@ -251,27 +322,36 @@ struct SettingsView: View {
                             .padding(.leading, 8)
                         }
 
-                        HStack {
-                            Button("Send Test") {
-                                controller.sendTestPhoneNotification()
-                            }
-                            .controlSize(.small)
-                            if let status = controller.phoneTestStatus {
-                                Text(status)
+                        DisclosureGroup("Advanced (custom server & token)") {
+                            VStack(alignment: .leading, spacing: 6) {
+                                TextField("Server URL (HTTPS)", text: binding(\.ntfyServerURL))
+                                    .textFieldStyle(.roundedBorder)
+                                    .font(.caption)
+                                SecureField("Optional Bearer token (Keychain)", text: $controller.ntfyBearerToken)
+                                    .textFieldStyle(.roundedBorder)
+                                    .font(.caption)
+                                Toggle("Allow HTTP for localhost only (dev)", isOn: binding(\.allowInsecureLocalNtfy))
                                     .font(.caption2)
-                                    .foregroundColor(status.hasPrefix("Failed") ? .red : .secondary)
                             }
+                            .padding(.top, 4)
                         }
+                        .font(.caption2)
 
-                        Text("Requires your Mac to be awake and online. Uses a single HTTP POST per alert — no extra polling.")
+                        Text("Privacy: An unlisted topic on ntfy.sh is not equivalent to an authenticated private topic. Bearer tokens are stored in Keychain and never included in QR codes. Live personal alerts require your Mac awake and online; pre-scheduled expiry reminders can arrive while asleep. Always-on public alerts via a user-hosted Cloudflare relay are planned for V0.6-B/C.")
                             .font(.caption2)
                             .foregroundColor(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } else {
+                        Text("Optional personal phone alerts via ntfy. Live alerts need your Mac awake; pre-scheduled expiry reminders can arrive while asleep.")
+                            .font(.caption2)
+                            .foregroundColor(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
 
                 Divider()
 
-                // 5. Advanced / Data Providers
+                // 6. Advanced / Data Providers
                 groupSection("Advanced / Data Providers") {
                     ForEach(ProviderID.allCases) { pid in
                         let status = controller.snapshot.sourceStatuses.first(where: { $0.provider == pid })

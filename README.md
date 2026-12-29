@@ -70,8 +70,11 @@ Local builds are ad-hoc signed (`Sign to Run Locally`). Before publishing binari
 - **V0.1 (Completed)**: Public reset monitoring, dual `codex-reset.com` forecasts, dynamic signal classification, native & optional `ntfy` iPhone notifications, custom icon, CI workflow.
 - **V0.2 (Completed)**: Optional local Codex CLI (`app-server`) personal usage & reset verification (strictly read-only).
 - **V0.3 (Completed)**: Banked reset expiration management, configurable reminders (`24h`/`6h`/`1h`/`15m`), and compact usage pacing calculator (read-only).
-- **V0.4 (Branch `feature/automatic-redemption`)**: Opt-in automatic banked reset redemption with strict safety gates, two-snapshot confirmation, and durable idempotency ledger.
-- **V0.5–V1.0 (Planned)**: Sustained profiling, Developer ID signing, notarization, and public release.
+- **V0.4 (Completed)**: Opt-in automatic banked reset redemption with 8 safety gates, one-shot deadline timer, two-snapshot confirmation, and durable idempotency ledger (`v0.4.0`).
+- **V0.5 (Completed)**: Cross-platform notification architecture research.
+- **V0.6-A (Branch `feature/scheduled-phone-notifications`)**: Simplified `ntfy` personal phone notifications with native QR-code setup and advance-scheduled banked expiry reminders.
+- **V0.6-B/C/D (Planned)**: Optional user-hosted Cloudflare Worker relay + Mobile PWA + Deploy to Cloudflare. See [ROADMAP.md](ROADMAP.md).
+- **V0.7–V1.0 (Planned)**: Onboarding, polish, validation, signing/notarization, and public release.
 
 ## Known Limitations
 
